@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Nocturne at Meridian House — 3D Stealth Mystery</title>
+    <script>
+      if (location.pathname === '/meridian') {
+        location.replace('/meridian/' + location.search + location.hash);
+      }
+    </script>
     <link
       rel="icon"
       type="image/svg+xml"
