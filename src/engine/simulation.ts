@@ -185,6 +185,7 @@ export class GameSimulation {
   private audio: SoundEngine;
   private floors: Record<FloorId, FloorDef>;
   private pendingSounds: SoundEvent[] = [];
+  private puzzleClankQueued = false;
   private lastPortalTraversal: PortalTraversalRecord | null = null;
   private footstepTimer = 0.12;
   private idCounter = 1;
@@ -717,6 +718,7 @@ export class GameSimulation {
     if (inter.puzzleType === 'cryptex') {
       if (player.flags.safe_opened) return;
       this.clearPeekState(false);
+      this.puzzleClankQueued = false;
       this.state.activePuzzle = { type: 'cryptex', interactableId: inter.id };
       this.state.phase = 'puzzle';
       this.emit();
@@ -726,6 +728,7 @@ export class GameSimulation {
     if (inter.puzzleType === 'telescope') {
       if (player.flags.astrolabe_unlocked) return;
       this.clearPeekState(false);
+      this.puzzleClankQueued = false;
       this.state.activePuzzle = { type: 'telescope', interactableId: inter.id };
       this.state.phase = 'puzzle';
       this.emit();
@@ -850,6 +853,7 @@ export class GameSimulation {
           player.usedInteractables.push(this.state.activePuzzle.interactableId);
         }
         this.state.activePuzzle = null;
+        this.puzzleClankQueued = false;
         this.state.phase = 'playing';
         this.audio.playMechanical('unlock');
         this.updateActivePrompt();
@@ -860,7 +864,10 @@ export class GameSimulation {
             'Tumblers aligned (7-3-9)! Recovered the Brass Escapement Gear and Half-Burned Blueprint.',
         };
       }
-      this.emitSound(player.floor, player.pos, 6.2, 'mechanical', 1.15);
+      if (!this.puzzleClankQueued) {
+        this.puzzleClankQueued = true;
+        this.emitSound(player.floor, player.pos, 6.2, 'mechanical', 1.15);
+      }
       this.audio.playMechanical('breaker');
       this.emit();
       return {
@@ -891,6 +898,7 @@ export class GameSimulation {
         player.usedInteractables.push(this.state.activePuzzle.interactableId);
       }
       this.state.activePuzzle = null;
+      this.puzzleClankQueued = false;
       this.state.phase = 'playing';
       this.audio.playMechanical('unlock');
       this.pushToast(
@@ -903,11 +911,14 @@ export class GameSimulation {
       this.emit();
       return {
         solved: true,
-        feedback: 'Bearing 240° WSW locked! The Astrolabe Core has unsealed.',
+        feedback: 'Bearing 240° locked! The Astrolabe Core has unsealed.',
       };
     }
 
-    this.emitSound(player.floor, player.pos, 6.2, 'mechanical', 1.15);
+    if (!this.puzzleClankQueued) {
+      this.puzzleClankQueued = true;
+      this.emitSound(player.floor, player.pos, 6.2, 'mechanical', 1.15);
+    }
     this.audio.playMechanical('breaker');
     this.emit();
     return {
@@ -919,6 +930,7 @@ export class GameSimulation {
 
   public closePuzzle(): void {
     this.state.activePuzzle = null;
+    this.puzzleClankQueued = false;
     if (this.state.phase === 'puzzle') {
       this.state.phase = 'playing';
     }
@@ -1053,6 +1065,7 @@ export class GameSimulation {
     this.state.activePuzzle = null;
     this.state.phase = 'playing';
     this.pendingSounds = [];
+    this.puzzleClankQueued = false;
     this.lastPortalTraversal = null;
     this.footstepTimer = 0.15;
 
@@ -1073,6 +1086,7 @@ export class GameSimulation {
     this.state.muted = wasMuted;
     this.state.phase = 'playing';
     this.pendingSounds = [];
+    this.puzzleClankQueued = false;
     this.lastPortalTraversal = null;
     this.footstepTimer = 0.12;
     this.pushToast(

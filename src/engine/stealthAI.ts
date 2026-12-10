@@ -824,23 +824,27 @@ function buildCaptureReport(
     tacticalTip =
       enemy.archetype === 'signal_officer' || enemy.lastCommsFrom.toLowerCase().includes('signal')
         ? 'Sabotage the Telegraph Relay Breaker on 3F (Belfry) to sever cross-floor Signal Officer radio relays.'
-        : 'Break sightline quickly before alarmed guards finish relaying their alert pulse to nearby allies.';
-  } else if (enemy.lastStimulus === 'creak' || player.onCreakyFloor) {
-    triggerReason = 'Weathered creaky floorboards betrayed your footsteps.';
-    tacticalTip =
-      'Crouch [Shift] whenever crossing weathered wooden planks in the 2F Velvet Gallery to move silently.';
-  } else if (player.lightLevel > 0.72) {
-    triggerReason = 'Exposed in bright lamp or observatory beacon light.';
-    tacticalTip =
-      'Bright lighting boosts guard suspicion speed up to 1.45×. Time your dashes between lamps and the sweeping roof beacon.';
-  } else if (enemy.lastStimulus === 'mechanical') {
-    triggerReason = 'Drawn directly by the noise of an activated mechanism.';
-    tacticalTip =
-      'Valves, wrong lock attempts, and clockwork mechanisms echo loudly. Reposition into cover or duck through a nearby portal right after activating them.';
+        : 'Sabotage the 3F Telegraph Relay Breaker to cut cross-floor radio, and break sightline before nearby guards finish relaying alerts.';
   } else if (dist2D(enemy.pos, player.pos) < 1.2) {
     triggerReason = 'Collided with a patrolling guard at close quarters.';
     tacticalTip =
-      'Use Portal Peek [F] carefully from cover before entering a new floor and Aether Lens [X] to anticipate patrol intersections.';
+      'Crouch [Shift] and keep wider spacing around patrol corners; use Portal Peek [F] or Aether Lens [X] before stepping into intersections.';
+  } else if (enemy.lastStimulus === 'creak' || (player.onCreakyFloor && !player.crouching)) {
+    triggerReason = 'Weathered creaky floorboards betrayed your footsteps.';
+    tacticalTip =
+      'Crouch [Shift] whenever crossing weathered creaky boards in the 2F Velvet Gallery to move silently.';
+  } else if (enemy.lastStimulus === 'footstep') {
+    triggerReason = 'Running footsteps alerted a nearby patrol.';
+    tacticalTip =
+      'Crouch [Shift] near guards and Clockwork Hounds so your footsteps stay silent.';
+  } else if (enemy.lastStimulus === 'mechanical') {
+    triggerReason = 'Drawn directly by the noise of an activated mechanism or jammed lock.';
+    tacticalTip =
+      'Valves, jammed locks, and clockwork mechanisms echo loudly. Reposition into cover or duck through a nearby portal right after triggering them.';
+  } else if (player.lightLevel > 0.72) {
+    triggerReason = 'Exposed in bright lamp or observatory beacon light.';
+    tacticalTip =
+      'Step into shadow alcoves and pillar cover — bright lamps and the sweeping roof beacon boost guard suspicion speed up to 1.45×.';
   }
 
   return {
@@ -932,8 +936,11 @@ export function stepEnemies(ctx: StepEnemiesContext): StepEnemiesResult {
   if (dt <= 0) return { captureReport: null };
 
   const sawPlayerMap = new Map<string, boolean>();
+  const directConeSightMap = new Map<string, boolean>();
   const heardStimulusMap = new Map<string, boolean>();
   const respawnProtected = (player.respawnGraceSec ?? 0) > 0;
+  const MAX_SOUND_SUSPICION = 68;
+  const PEEK_FACING_HALF_RAD = (105 * Math.PI) / 180;
 
   // 1. Pre-assign coin sounds to up to 2 nearest eligible guards on that floor
   const coinAssignments = new Map<string, SoundEvent>();
@@ -977,9 +984,10 @@ export function stepEnemies(ctx: StepEnemiesContext): StepEnemiesResult {
     }
 
     let sawPlayer = false;
+    let sawInCone = false;
     let heardStimulus = false;
 
-    // 2a. Visual Detection (same floor; active EVEN WHILE PEEKING! Only suppressed during respawnGraceSec)
+    // 2a. Visual & Short-Range Rear/Proximity Detection (same floor; active EVEN WHILE PEEKING! Only suppressed during respawnGraceSec)
     if (enemy.floor === player.floor && !respawnProtected) {
       const dx = player.pos.x - enemy.pos.x;
       const dz = player.pos.z - enemy.pos.z;
@@ -991,62 +999,70 @@ export function stepEnemies(ctx: StepEnemiesContext): StepEnemiesResult {
         light,
         player.crouching
       );
+      const rearAwarenessRadius = player.crouching ? 1.55 : 2.15;
 
-      if (dist <= effectiveRange || dist < 1.15) {
+      if (dist <= effectiveRange || dist <= rearAwarenessRadius || dist < 2.4) {
         if (hasLineOfSight(floor, enemy.pos, player.pos)) {
           let fillPerSec = 0;
           let immediateCloseCapture = false;
+          const angleToPlayer = Math.atan2(dz, dx);
+          const angleDiff = Math.abs(
+            normalizeAngle(angleToPlayer - enemy.facingRad)
+          );
 
           // Close-quarters bump (or alarmed physical catch within 1.15m)
           if (dist < 0.95 || (enemy.suspicion >= 70 && dist < 1.15)) {
             fillPerSec = 140;
             immediateCloseCapture = true;
+            sawInCone = true;
           }
 
-          if (dist <= effectiveRange) {
-            const angleToPlayer = Math.atan2(dz, dx);
-            const angleDiff = Math.abs(
-              normalizeAngle(angleToPlayer - enemy.facingRad)
-            );
-            if (angleDiff <= spec.peripheralHalfAngleRad) {
-              const coneFactor =
-                angleDiff <= spec.coreHalfAngleRad ? 1.0 : 0.45;
-              const proxFactor =
-                0.7 +
-                0.9 * (1 - clamp(dist / Math.max(0.01, effectiveRange), 0, 1));
-              const crouchFillMod = player.crouching ? 0.65 : 1.0;
+          // Primary forward cone detection
+          if (dist <= effectiveRange && angleDiff <= spec.peripheralHalfAngleRad) {
+            sawInCone = true;
+            const coneFactor =
+              angleDiff <= spec.coreHalfAngleRad ? 1.0 : 0.45;
+            const proxFactor =
+              0.7 +
+              0.9 * (1 - clamp(dist / Math.max(0.01, effectiveRange), 0, 1));
+            const crouchFillMod = player.crouching ? 0.65 : 1.0;
 
-              let lightFillMod: number;
-              if (light <= 0.25) {
-                lightFillMod = 0.62 + 0.8 * light;
-              } else if (light <= 0.75) {
-                lightFillMod = 0.82 + 0.64 * (light - 0.25);
-              } else {
-                lightFillMod = 1.14 + 1.24 * (light - 0.75); // up to 1.45x at light=1
-              }
-
-              const vigilanceMod = enemy.vigilanceTimer > 0 ? 1.28 : 1.0;
-              let coneRate =
-                spec.suspicionFillPerSec *
-                coneFactor *
-                proxFactor *
-                crouchFillMod *
-                lightFillMod *
-                vigilanceMod;
-
-              // Tactical Alarm Pursuit Window (70 -> 100 takes ~1.4-1.9s at mid-range unless guard closes < 1.15m)
-              if (enemy.suspicion >= 70 && !immediateCloseCapture) {
-                const pursuitCap =
-                  light > 0.72 && dist < effectiveRange * 0.55
-                    ? 22
-                    : light > 0.65
-                      ? 19
-                      : 16;
-                coneRate = Math.min(coneRate, pursuitCap);
-              }
-
-              fillPerSec = Math.max(fillPerSec, coneRate);
+            let lightFillMod: number;
+            if (light <= 0.25) {
+              lightFillMod = 0.62 + 0.8 * light;
+            } else if (light <= 0.75) {
+              lightFillMod = 0.82 + 0.64 * (light - 0.25);
+            } else {
+              lightFillMod = 1.14 + 1.24 * (light - 0.75); // up to 1.45x at light=1
             }
+
+            const vigilanceMod = enemy.vigilanceTimer > 0 ? 1.28 : 1.0;
+            let coneRate =
+              spec.suspicionFillPerSec *
+              coneFactor *
+              proxFactor *
+              crouchFillMod *
+              lightFillMod *
+              vigilanceMod;
+
+            // Tactical Alarm Pursuit Window (70 -> 100 takes ~1.4-1.9s at mid-range unless guard closes < 1.15m)
+            if (enemy.suspicion >= 70 && !immediateCloseCapture) {
+              const pursuitCap =
+                light > 0.72 && dist < effectiveRange * 0.55
+                  ? 22
+                  : light > 0.65
+                    ? 19
+                    : 16;
+              coneRate = Math.min(coneRate, pursuitCap);
+            }
+
+            fillPerSec = Math.max(fillPerSec, coneRate);
+          }
+
+          // Short-range rear/side proximity awareness (eliminates infinite crouch-tailgating!)
+          if (dist <= rearAwarenessRadius && !immediateCloseCapture) {
+            const rearRate = player.crouching ? 15 : 24;
+            fillPerSec = Math.max(fillPerSec, rearRate);
           }
 
           if (fillPerSec > 0) {
@@ -1062,36 +1078,57 @@ export function stepEnemies(ctx: StepEnemiesContext): StepEnemiesResult {
             enemy.targetPos = { x: player.pos.x, z: player.pos.z };
             rt.investigateTimer = 0;
 
-            // Brief glance when visual suspicion enters 12..29
+            // Shoulder-check / glance when suspicion reaches 12..29
             if (
               enemy.suspicion >= 12 &&
               enemy.suspicion < 30 &&
-              (enemy.behavior === 'patrol' || enemy.behavior === 'pause')
+              (enemy.behavior === 'patrol' ||
+                enemy.behavior === 'pause' ||
+                enemy.behavior === 'returning')
             ) {
               enemy.behavior = 'turn_to_stimulus';
             }
           }
 
-          // Interrupt Portal Peek if a guard on player.floor spots player (>=22) or closes within 2.4m with LOS
-          if (
-            player.peekingPortalId !== null &&
-            (enemy.suspicion >= 22 || dist < 2.4)
-          ) {
-            player.peekingPortalId = null;
-            player.peekTargetFloor = null;
-            player.peekTargetPos = null;
-            onSoundEffect?.({ type: 'suspicion', stage: 'alarmed' });
-            onToast?.(
-              'Watch your back!',
-              'A patrol spotted you while peeking!',
-              'warning'
-            );
+          // Interrupt Portal Peek when a guard on player.floor hits suspicion >= 22,
+          // OR closes within 2.4m with LOS while facing within 105° or moving toward the player.
+          if (player.peekingPortalId !== null) {
+            let movingTowardPlayer = false;
+            const moveTarget =
+              enemy.targetPos ??
+              (enemy.waypoints.length > 0
+                ? enemy.waypoints[enemy.waypointIndex % enemy.waypoints.length]
+                : null);
+            if (moveTarget && enemy.behavior !== 'pause' && enemy.behavior !== 'sweep') {
+              const mdx = moveTarget.x - enemy.pos.x;
+              const mdz = moveTarget.z - enemy.pos.z;
+              const mLen = Math.hypot(mdx, mdz);
+              if (mLen > 0.05 && dist > 0.05) {
+                const dot = (mdx * dx + mdz * dz) / (mLen * dist);
+                movingTowardPlayer = dot > 0.25;
+              }
+            }
+
+            const facingOrApproaching =
+              angleDiff <= PEEK_FACING_HALF_RAD || movingTowardPlayer;
+
+            if (enemy.suspicion >= 22 || (dist < 2.4 && facingOrApproaching)) {
+              player.peekingPortalId = null;
+              player.peekTargetFloor = null;
+              player.peekTargetPos = null;
+              onSoundEffect?.({ type: 'suspicion', stage: 'alarmed' });
+              onToast?.(
+                'Watch your back!',
+                'A patrol spotted you while peeking!',
+                'warning'
+              );
+            }
           }
         }
       }
     }
 
-    // 2b. Auditory Detection (same floor sound events)
+    // 2b. Auditory Detection (same floor sound events — capped at 68 so sound alone never pushes unseen guards into alarmed >= 70!)
     for (let s = 0; s < newSounds.length; s++) {
       const sound = newSounds[s];
       if (sound.floor !== enemy.floor) continue;
@@ -1100,7 +1137,7 @@ export function stepEnemies(ctx: StepEnemiesContext): StepEnemiesResult {
         const assigned = coinAssignments.get(enemy.id);
         if (!assigned || assigned.id !== sound.id || sawPlayer) continue;
         heardStimulus = true;
-        enemy.suspicion = Math.max(enemy.suspicion, 35);
+        enemy.suspicion = Math.max(enemy.suspicion, Math.min(MAX_SOUND_SUSPICION, 35));
         enemy.targetPos = { x: sound.pos.x, z: sound.pos.z };
         enemy.lastStimulus = 'coin';
         enemy.behavior = 'investigate';
@@ -1119,7 +1156,10 @@ export function stepEnemies(ctx: StepEnemiesContext): StepEnemiesResult {
 
       if (sound.kind === 'footstep') {
         const gain = 24 + 14 * prox;
-        enemy.suspicion = Math.min(95, enemy.suspicion + gain);
+        enemy.suspicion = Math.max(
+          enemy.suspicion,
+          Math.min(MAX_SOUND_SUSPICION, enemy.suspicion + gain)
+        );
         enemy.targetPos = { x: sound.pos.x, z: sound.pos.z };
         enemy.lastStimulus = 'footstep';
         rt.investigateTimer = 0;
@@ -1130,20 +1170,29 @@ export function stepEnemies(ctx: StepEnemiesContext): StepEnemiesResult {
         }
       } else if (sound.kind === 'creak') {
         const gain = 36 + 16 * prox;
-        enemy.suspicion = Math.min(95, Math.max(enemy.suspicion + gain, 38));
+        enemy.suspicion = Math.max(
+          enemy.suspicion,
+          Math.min(MAX_SOUND_SUSPICION, Math.max(enemy.suspicion + gain, 38))
+        );
         enemy.targetPos = { x: sound.pos.x, z: sound.pos.z };
         enemy.lastStimulus = 'creak';
         enemy.behavior = 'investigate';
         rt.investigateTimer = 0;
       } else if (sound.kind === 'mechanical' || sound.kind === 'gong') {
         const gain = sound.kind === 'gong' ? 48 + 20 * prox : 38 + 18 * prox;
-        enemy.suspicion = Math.min(94, Math.max(enemy.suspicion + gain, 42));
+        enemy.suspicion = Math.max(
+          enemy.suspicion,
+          Math.min(MAX_SOUND_SUSPICION, Math.max(enemy.suspicion + gain, 42))
+        );
         enemy.targetPos = { x: sound.pos.x, z: sound.pos.z };
         enemy.lastStimulus = 'mechanical';
         enemy.behavior = 'investigate';
         rt.investigateTimer = 0;
       } else if (sound.kind === 'whistle') {
-        enemy.suspicion = Math.min(94, Math.max(enemy.suspicion + 26, 40));
+        enemy.suspicion = Math.max(
+          enemy.suspicion,
+          Math.min(MAX_SOUND_SUSPICION, Math.max(enemy.suspicion + 26, 40))
+        );
         enemy.targetPos = { x: sound.pos.x, z: sound.pos.z };
         enemy.lastStimulus = 'comms';
         enemy.behavior = 'investigate';
@@ -1152,6 +1201,7 @@ export function stepEnemies(ctx: StepEnemiesContext): StepEnemiesResult {
     }
 
     sawPlayerMap.set(enemy.id, sawPlayer);
+    directConeSightMap.set(enemy.id, sawInCone);
     heardStimulusMap.set(enemy.id, heardStimulus);
 
     // 2c. Suspicion Decay when no active stimulus
@@ -1433,6 +1483,7 @@ export function stepEnemies(ctx: StepEnemiesContext): StepEnemiesResult {
     const spec = ENEMY_SPECS[enemy.archetype];
     const floor = floors[enemy.floor];
     const sawPlayer = sawPlayerMap.get(enemy.id) === true;
+    const sawInCone = directConeSightMap.get(enemy.id) === true;
 
     const turnRate =
       enemy.alertStage === 'alarmed'
@@ -1441,7 +1492,7 @@ export function stepEnemies(ctx: StepEnemiesContext): StepEnemiesResult {
           ? 5.6
           : 4.2;
 
-    if (sawPlayer && enemy.targetPos) {
+    if ((sawInCone || (sawPlayer && enemy.suspicion >= 12)) && enemy.targetPos) {
       const lookAngle = Math.atan2(
         enemy.targetPos.z - enemy.pos.z,
         enemy.targetPos.x - enemy.pos.x
@@ -1759,6 +1810,27 @@ export function stepEnemies(ctx: StepEnemiesContext): StepEnemiesResult {
         }
         break;
       }
+    }
+  }
+
+  // 6. Lightweight soft guard-to-guard separation (minSep = 0.85m) so chasing guards never stack
+  const MIN_GUARD_SEP = 0.85;
+  for (let i = 0; i < enemies.length; i++) {
+    const a = enemies[i];
+    for (let j = i + 1; j < enemies.length; j++) {
+      const b = enemies[j];
+      if (a.floor !== b.floor) continue;
+      const dx = b.pos.x - a.pos.x;
+      const dz = b.pos.z - a.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d >= MIN_GUARD_SEP) continue;
+
+      const nx = d > 1e-4 ? dx / d : 1;
+      const nz = d > 1e-4 ? dz / d : 0;
+      const push = Math.min((MIN_GUARD_SEP - d) * 0.5, 2.4 * dt);
+      const fl = floors[a.floor];
+      a.pos = resolveMovement(fl, a.pos, { x: -nx * push, z: -nz * push }, ENEMY_RADIUS);
+      b.pos = resolveMovement(fl, b.pos, { x: nx * push, z: nz * push }, ENEMY_RADIUS);
     }
   }
 

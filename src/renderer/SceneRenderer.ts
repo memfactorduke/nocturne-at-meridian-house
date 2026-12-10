@@ -24,8 +24,17 @@ import {
   SoundRipples,
   SuspicionGauges,
   VisionConeSystem,
+  aetherFloorY,
   type EnemyVisibility,
 } from './effects';
+
+export interface OffscreenThreat {
+  id: string;
+  angleRad: number;
+  stage: 'curious' | 'alarmed' | 'approaching';
+  suspicion: number;
+  dist: number;
+}
 
 const BASE_FOV = 32;
 const BASE_DISTANCE = 22;
@@ -108,10 +117,12 @@ export class SceneRenderer {
   private camDist = 36;
   private camElev = 0.62;
   private camFov = BASE_FOV;
+  private userZoom = 1.0;
   private caughtMix = 0;
   private aetherMix = 0;
   private peekMix = 0;
   private disposed = false;
+  private readonly threatProj = new THREE.Vector3();
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -280,6 +291,58 @@ export class SceneRenderer {
     this.fitVignette();
   }
 
+  adjustZoom(factorDelta: number): void {
+    if (!Number.isFinite(factorDelta)) return;
+    this.userZoom = THREE.MathUtils.clamp(this.userZoom + factorDelta, 0.72, 1.42);
+  }
+
+  getZoom(): number {
+    return this.userZoom;
+  }
+
+  getOffscreenThreats(state: GameState): OffscreenThreat[] {
+    if (this.disposed || state.phase !== 'playing' || state.player.aetherActive) return [];
+    const p = state.player;
+    const peeking = p.peekingPortalId != null && p.peekTargetFloor != null && p.peekTargetPos != null;
+    this.camera.updateMatrixWorld();
+    const out: OffscreenThreat[] = [];
+    for (const e of state.enemies) {
+      if (e.floor !== p.floor) continue;
+      const dx = p.pos.x - e.pos.x;
+      const dz = p.pos.z - e.pos.z;
+      const dist = Math.hypot(dx, dz);
+      const facingDot = dist > 0.01 ? (dx * Math.cos(e.facingRad) + dz * Math.sin(e.facingRad)) / dist : 1;
+      const approaching =
+        dist <= 9.5 && (facingDot > 0.25 || e.behavior === 'investigate' || e.behavior === 'flank' || dist <= 4.5);
+
+      const v = this.threatProj.set(e.pos.x, e.floor * FLOOR_HEIGHT + 1.1, e.pos.z).project(this.camera);
+      const behind = v.z > 1;
+      const sx = behind ? -v.x : v.x;
+      const sy = behind ? -v.y : v.y;
+      const offscreen = behind || Math.abs(v.x) > 0.88 || Math.abs(v.y) > 0.88;
+
+      const relevant = (offscreen && (e.suspicion >= 15 || approaching)) || (peeking && (e.suspicion >= 12 || dist <= 9.5));
+      if (!relevant) continue;
+
+      const stage: OffscreenThreat['stage'] =
+        e.alertStage === 'alarmed' || e.alertStage === 'caught'
+          ? 'alarmed'
+          : e.alertStage === 'curious' || e.suspicion >= 25
+            ? 'curious'
+            : 'approaching';
+      out.push({
+        id: e.id,
+        // CSS screen coordinates: 0 = right, +π/2 = down, -π/2 = up
+        angleRad: Math.atan2(-sy, sx),
+        stage,
+        suspicion: e.suspicion,
+        dist,
+      });
+    }
+    out.sort((a, b) => b.suspicion - a.suspicion || a.dist - b.dist);
+    return out;
+  }
+
   screenToFloorPoint(clientX: number, clientY: number, floorId: FloorId): Vec2 | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return null;
@@ -317,27 +380,30 @@ export class SceneRenderer {
     // --- Camera goals -----------------------------------------------------------
     const goalTarget = new THREE.Vector3();
     let goalAz = Math.PI / 4 + state.cameraQuarterTurn * (Math.PI / 2);
-    let goalDist = BASE_DISTANCE;
+    const aspect = this.camera.aspect;
+    const portraitPull = aspect < 0.92 ? Math.min(1.85, 0.92 / Math.max(0.45, aspect)) : 1.0;
+    let goalDist = BASE_DISTANCE * portraitPull * this.userZoom;
     let goalElev = BASE_ELEVATION;
     let goalFov = BASE_FOV;
     const pfY = pf * FLOOR_HEIGHT;
     if (title) {
       goalTarget.set(WORLD_WIDTH / 2, pfY, WORLD_DEPTH / 2);
       goalAz = Math.PI / 4 + t * 0.07;
-      goalDist = 37;
+      goalDist = 37 * (aspect < 0.92 ? Math.min(1.5, 0.92 / Math.max(0.45, aspect)) : 1.0);
       goalElev = THREE.MathUtils.degToRad(38);
     } else if (peeking && peekPos) {
       goalTarget.set(peekPos.x, peekFloor * FLOOR_HEIGHT + 0.4, peekPos.z);
-      goalDist = BASE_DISTANCE * 0.96;
+      goalDist = BASE_DISTANCE * 0.96 * portraitPull * this.userZoom;
     } else if (aetherOn) {
-      goalTarget.set(WORLD_WIDTH / 2, 2.1 * FLOOR_HEIGHT, WORLD_DEPTH / 2);
-      const narrowBoost = this.camera.aspect < 0.9 ? 1 / Math.max(0.62, this.camera.aspect * 1.12) : 1;
-      goalDist = 50 * narrowBoost;
-      goalFov = 36;
-      goalElev = THREE.MathUtils.degToRad(28.5);
+      const explodedMidY = aetherFloorY(2 as FloorId, pf, true) - 0.1 * FLOOR_HEIGHT;
+      goalTarget.set(WORLD_WIDTH / 2, explodedMidY, WORLD_DEPTH / 2);
+      const narrowBoost = aspect < 0.9 ? Math.min(1.45, 0.9 / Math.max(0.48, aspect)) : 1.0;
+      goalDist = 70 * narrowBoost;
+      goalFov = 38;
+      goalElev = THREE.MathUtils.degToRad(24);
     } else if (caught && catcher) {
       goalTarget.set((p.pos.x + catcher.pos.x) / 2, pfY + 0.8, (p.pos.z + catcher.pos.z) / 2);
-      goalDist = BASE_DISTANCE * 0.7;
+      goalDist = BASE_DISTANCE * 0.7 * portraitPull;
       goalElev = THREE.MathUtils.degToRad(40);
     } else {
       goalTarget.set(p.pos.x, pfY + 0.6, p.pos.z);
@@ -351,12 +417,14 @@ export class SceneRenderer {
       this.camFov = goalFov;
       this.initialized = true;
     } else {
-      const k = 1 - Math.exp(-dt / (title ? 0.6 : 0.2));
+      const targetTau = title ? 0.6 : aetherOn ? 0.16 : 0.2;
+      const zoomTau = aetherOn ? 0.16 : 0.26;
+      const k = 1 - Math.exp(-dt / targetTau);
       this.camTarget.lerp(goalTarget, k);
       this.camAz += wrapAngle(goalAz - this.camAz) * (1 - Math.exp(-dt / (title ? 0.5 : 0.18)));
-      this.camDist = damp(this.camDist, goalDist, 0.35, dt);
-      this.camElev = damp(this.camElev, goalElev, 0.35, dt);
-      this.camFov = damp(this.camFov, goalFov, 0.3, dt);
+      this.camDist = damp(this.camDist, goalDist, zoomTau, dt);
+      this.camElev = damp(this.camElev, goalElev, zoomTau, dt);
+      this.camFov = damp(this.camFov, goalFov, zoomTau, dt);
     }
     const horiz = Math.cos(this.camElev) * this.camDist;
     this.camera.position.set(
@@ -382,12 +450,12 @@ export class SceneRenderer {
     this.mood.moonColor.lerp(m.moonColor, mk);
     this.mood.hemi = damp(this.mood.hemi, m.hemi * (0.55 + activeFloorDef.ambientLight * 0.9), 0.45, dt);
     this.mood.moon = damp(this.mood.moon, m.moon, 0.45, dt);
-    const aetherDim = THREE.MathUtils.lerp(1, 0.38, this.aetherMix);
+    const aetherDim = THREE.MathUtils.lerp(1, 0.13, this.aetherMix);
     const sky = this.mood.sky.clone().lerp(AETHER_SKY, this.aetherMix * 0.6).lerp(CRIMSON, this.caughtMix * 0.45);
     this.hemi.color.copy(sky);
     this.hemi.groundColor.copy(this.mood.ground);
     this.hemi.intensity = this.mood.hemi * (1 - this.peekMix * 0.15) * aetherDim;
-    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.16, 0.05, this.aetherMix);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.16, 0.02, this.aetherMix);
     const fogCol = this.mood.fog.clone().lerp(AETHER_FOG, this.aetherMix).lerp(new THREE.Color('#1a0306'), this.caughtMix * 0.6);
     this.fog.color.copy(fogCol);
     this.fog.density = THREE.MathUtils.lerp(0.016, 0.0035, Math.max(this.aetherMix, title ? 0.7 : 0));
@@ -416,7 +484,7 @@ export class SceneRenderer {
       const show = peeking ? fv.id === peekFloor : fv.id === pf;
       fv.group.visible = show;
       if (!show) continue;
-      animateFloor(fv, { time: t, dt, cameraAzimuth: this.camAz, ...flagSets });
+      animateFloor(fv, { time: t, dt, cameraAzimuth: this.camAz, isTitle: title, ...flagSets });
       const focus = title || aetherOn ? null : peeking && peekPos ? peekPos : p.pos;
       updateWallCutaway(fv, focus, camDir, this.camElev, dt);
     }
@@ -463,8 +531,9 @@ export class SceneRenderer {
     }
     this.enemyLayer.updateMatrixWorld(true);
 
+    const floorY = (id: FloorId) => aetherFloorY(id, pf, aetherOn);
     // Vision cones are matched to exact effective detection range (light + crouch).
-    this.cones.update(state.enemies, visibility, getFloor, p.lightLevel, p.crouching, t);
+    this.cones.update(state.enemies, visibility, getFloor, p.lightLevel, p.crouching, t, floorY);
     this.gauges.update(
       state.enemies,
       (e) => !title && visibility(e) === 'full',
@@ -473,11 +542,12 @@ export class SceneRenderer {
     );
     const nearPeek = (floor: FloorId, pos: Vec2) =>
       peeking && peekPos ? floor === peekFloor && Math.hypot(pos.x - peekPos.x, pos.z - peekPos.z) <= PEEK_RADIUS + 2 : floor === pf || aetherOn;
-    this.ripples.update(state.soundEvents, nearPeek);
+    this.ripples.update(state.soundEvents, nearPeek, floorY);
     this.pulses.update(
       state.commsPulses,
       (cp) => (aetherOn ? true : peeking ? cp.fromFloor === peekFloor || cp.toFloor === peekFloor : cp.fromFloor === pf || cp.toFloor === pf),
       t,
+      floorY,
     );
     this.coins.update(state.coins, (floor) => (peeking ? floor === peekFloor : floor === pf), t);
     const peekMask = peeking && peekPos ? { center: peekPos, radius: PEEK_RADIUS } : null;

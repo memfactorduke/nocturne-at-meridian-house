@@ -23,6 +23,7 @@ import {
   PORTALS,
   getFloor,
   getInteractableById,
+  getLightLevelAt,
   getPortalById,
 } from '../worldData';
 import type {
@@ -1223,13 +1224,15 @@ describe('Stealth AI, Coordination, & Simulation Engine', () => {
 
         // If a guard gets dangerously close with LOS OR is actively building suspicion on us, duck out of LOS!
         let nearestThreat: { x: number; z: number; dist: number } | null = null;
-        for (const e of s.enemies) {
-          if (e.floor !== s.player.floor) continue;
-          const ed = Math.hypot(s.player.pos.x - e.pos.x, s.player.pos.z - e.pos.z);
-          const hasLos = hasLineOfSight(floor, e.pos, s.player.pos);
-          if ((ed < 2.8 && hasLos) || ed < 1.5 || (e.suspicion >= 18 && hasLos)) {
-            if (!nearestThreat || ed < nearestThreat.dist) {
-              nearestThreat = { x: e.pos.x, z: e.pos.z, dist: ed };
+        if (!sprintMode) {
+          for (const e of s.enemies) {
+            if (e.floor !== s.player.floor) continue;
+            const ed = Math.hypot(s.player.pos.x - e.pos.x, s.player.pos.z - e.pos.z);
+            const hasLos = hasLineOfSight(floor, e.pos, s.player.pos);
+            if ((ed < 2.8 && hasLos) || ed < 1.5 || (e.suspicion >= 18 && hasLos)) {
+              if (!nearestThreat || ed < nearestThreat.dist) {
+                nearestThreat = { x: e.pos.x, z: e.pos.z, dist: ed };
+              }
             }
           }
         }
@@ -1300,35 +1303,34 @@ describe('Stealth AI, Coordination, & Simulation Engine', () => {
       );
     };
 
-    // 1. 1F Spawn -> Storm Drain Grate -> B1
+    // 1. 1F Spawn -> Foyer Ledger (clue) -> Storm Drain Grate -> B1
+    const foyerLedger = getInteractableById('foyer_ledger')!;
+    walkStealthilyTo(foyerLedger.pos);
+    sim.interactOrTraverse();
+    expect(sim.getState().player.discoveredClues).toContain('foyer_ledger');
+
     const grate = getPortalById('grate_courtyard_cistern')!;
     walkStealthilyTo(grate.fromPos);
     sim.interactOrTraverse();
     expect(sim.getState().player.floor).toBe(0);
 
-    // 2. B1 -> Tide-Sluice Plate (clue) + Brass Steam Valve -> Freight Lift B1->1F
+    // 2. B1 -> Tide-Sluice Plate (clue) -> south wall -> Brass Steam Valve -> Freight Lift B1->1F->2F
     const sluice = getInteractableById('sluice_plate')!;
     walkStealthilyTo(sluice.pos);
     sim.interactOrTraverse();
     expect(sim.getState().player.discoveredClues).toContain('sluice_plate');
 
+    walkStealthilyTo({ x: 7.5, z: 14.5 }, { arriveDist: 1.5 });
     const valve = getInteractableById('boiler_steam_valve')!;
     walkStealthilyTo(valve.pos);
     sim.interactOrTraverse();
     expect(sim.getState().player.flags.lift_powered).toBe(true);
 
-    // Toss a brass coin south-west to pull Hound II away while slipping up to the Freight Lift
-    sim.tossCoin({ x: 15.0, z: 14.2 });
-    const lift01 = getPortalById('lift_b1_1f')!;
-    walkStealthilyTo(lift01.fromPos);
+    // Slip back west around Boiler #2 to the Storm Drain Grate while Hound II checks the steam valve, then ride Freight Lift from 1F->2F!
+    walkStealthilyTo({ x: 14.0, z: 15.2 }, { arriveDist: 1.5 });
+    walkStealthilyTo(grate.toPos);
     sim.interactOrTraverse();
     expect(sim.getState().player.floor).toBe(1);
-
-    // 3. 1F -> Foyer Ledger (clue) -> Freight Lift 1F->2F
-    const foyerLedger = getInteractableById('foyer_ledger')!;
-    walkStealthilyTo(foyerLedger.pos);
-    sim.interactOrTraverse();
-    expect(sim.getState().player.discoveredClues).toContain('foyer_ledger');
 
     const lift12 = getPortalById('lift_1f_2f')!;
     walkStealthilyTo(lift12.fromPos);
@@ -1341,6 +1343,8 @@ describe('Stealth AI, Coordination, & Simulation Engine', () => {
     sim.interactOrTraverse();
     expect(sim.getState().player.discoveredClues).toContain('portrait_trio');
 
+    // Approach Curator's Safe via the south gallery corridor so we don't enter the northeast lift dead-end
+    walkStealthilyTo({ x: 17.5, z: 13.0 }, { arriveDist: 1.5 });
     const safe = getInteractableById('curator_safe')!;
     walkStealthilyTo(safe.pos);
     sim.interactOrTraverse();
@@ -1364,14 +1368,31 @@ describe('Stealth AI, Coordination, & Simulation Engine', () => {
     sim.interactOrTraverse();
     expect(sim.getState().player.flags.radio_sabotaged).toBe(true);
 
+    // Wait briefly in the shadowed spiral stair vestibule until both guards patrol north & breaker noise clears
+    walkStealthilyTo(spiralStairs.toPos, { arriveDist: 0.7 });
+    for (let w = 0; w < 300; w++) {
+      const f3 = sim.getState().enemies.filter((e) => e.floor === 3);
+      const bw = f3.find((e) => e.id === 'sentinel_belfry_east')!;
+      const st = f3.find((e) => e.id === 'signal_belfry_west')!;
+      if (bw.pos.z < 6.5 && st.pos.z < 8.0 && f3.every((e) => e.suspicion < 25)) break;
+      sim.step(0.05, { ...IDLE_INPUT, crouch: true });
+    }
+
     const clockwork = getInteractableById('master_clockwork')!;
     walkStealthilyTo(clockwork.pos);
     sim.interactOrTraverse();
     expect(sim.getState().player.flags.belfry_hatch_open).toBe(true);
 
-    // Slip out of the 9m gong convergence zone via the west shadow alcove up to the Skylight Hatch
-    walkStealthilyTo({ x: 2.8, z: 3.0 }, { sprint: true, arriveDist: 1.4 });
+    // Sprint straight back into the shadowed spiral stair vestibule while the gong draws both guards south, wait for sweep to end, then climb!
+    walkStealthilyTo(spiralStairs.toPos, { sprint: true, arriveDist: 0.7 });
+    for (let w = 0; w < 360; w++) {
+      const f3 = sim.getState().enemies.filter((e) => e.floor === 3);
+      if (f3.every((e) => e.suspicion < 25)) break;
+      sim.step(0.05, { ...IDLE_INPUT, crouch: true });
+    }
+
     const hatch = getPortalById('hatch_3f_4f')!;
+    walkStealthilyTo({ x: 4.0, z: 2.2 }, { arriveDist: 1.5 });
     walkStealthilyTo(hatch.fromPos);
     sim.interactOrTraverse();
     expect(sim.getState().player.floor).toBe(4);
@@ -1391,8 +1412,10 @@ describe('Stealth AI, Coordination, & Simulation Engine', () => {
     sim.interactOrTraverse();
     expect(sim.getState().player.flags.has_ledger).toBe(true);
 
-    // Slip along the south parapet to the Emergency Rope Chute
-    walkStealthilyTo({ x: 14.0, z: 16.2 }, { arriveDist: 1.5 });
+    // Slip through the center dome walk, toss a coin south-east to pull Vane away from the chute, and take the Emergency Rope Chute
+    walkStealthilyTo({ x: 12.0, z: 12.2 }, { arriveDist: 1.4 });
+    sim.tossCoin({ x: 10.5, z: 15.2 });
+    walkStealthilyTo({ x: 1.8, z: 10.5 }, { arriveDist: 1.4 });
     const chute = getPortalById('roof_chute_down')!;
     walkStealthilyTo(chute.fromPos);
     sim.interactOrTraverse();
@@ -1403,5 +1426,309 @@ describe('Stealth AI, Coordination, & Simulation Engine', () => {
     sim.interactOrTraverse();
     expect(sim.getState().phase).toBe('victory');
     expect(sim.getState().player.visitedFloors.sort()).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  // -------------------------------------------------------------------------
+  // 16. Round 3 Regression (Fable #4): Sound-Only Suspicion Caps at <= 68 & Preserves >= 1.2s First-Sight Pursuit Window
+  // -------------------------------------------------------------------------
+  it('16. caps sound-only stimulation behind a wall at <= 68 (curious) and preserves >= 1.2s pursuit window on first visual sight', () => {
+    const wallFloor = makeOpenFloor([
+      {
+        id: 'divider_wall',
+        x: 9.0,
+        z: 4.0,
+        w: 0.6,
+        d: 10.0,
+        height: 3.5,
+        propType: 'wall',
+        blocksMovement: true,
+        blocksVision: true,
+      },
+    ]);
+    const floors = makeFloorMap(wallFloor);
+    let seq = 1;
+    const nextId = (p: string) => `${p}_${seq++}`;
+
+    const guard = makeTestEnemy({
+      id: 'sig_wall',
+      name: 'Signal Officer Halstead',
+      archetype: 'signal_officer',
+      floor: 1,
+      pos: { x: 7.0, z: 9.0 },
+      facingRad: 0,
+      waypoints: [{ x: 7.0, z: 9.0 }],
+    });
+    const player = makeTestPlayer({
+      floor: 1,
+      pos: { x: 11.0, z: 9.0 }, // completely behind the divider wall
+      lightLevel: 0.65,
+    });
+    const stats = makeStats();
+
+    expect(hasLineOfSight(wallFloor, guard.pos, player.pos)).toBe(false);
+
+    // Bombard guard with loud footsteps, creaks, and a mechanical gong through the wall
+    const loudBurst: SoundEvent[] = [
+      { id: 's1', floor: 1, pos: { x: 10.2, z: 9.0 }, maxRadius: 8.0, kind: 'footstep', age: 0, duration: 1 },
+      { id: 's2', floor: 1, pos: { x: 10.2, z: 9.0 }, maxRadius: 8.0, kind: 'creak', age: 0, duration: 1 },
+      { id: 's3', floor: 1, pos: { x: 10.2, z: 9.0 }, maxRadius: 9.0, kind: 'gong', age: 0, duration: 1 },
+      { id: 's4', floor: 1, pos: { x: 10.2, z: 9.0 }, maxRadius: 9.0, kind: 'mechanical', age: 0, duration: 1 },
+    ];
+
+    stepEnemies({
+      dt: 0.05,
+      enemies: [guard],
+      commsPulses: [],
+      newSounds: loudBurst,
+      player,
+      floors,
+      portals: PORTALS,
+      clockTimeSec: 0,
+      stats,
+      totalClues: 10,
+      nextId,
+    });
+
+    // Sound alone MUST cap at <= 68 (curious, NEVER alarmed >= 70 through walls!)
+    expect(guard.suspicion).toBeLessThanOrEqual(68);
+    expect(guard.alertStage).toBe('curious');
+
+    // Now put guard and player in clear open sight at mid-range (4.2m): first sight must still give >= 1.2s pursuit window!
+    const openFloor = makeOpenFloor();
+    const openFloors = makeFloorMap(openFloor);
+    guard.pos = { x: 7.0, z: 9.0 };
+    guard.facingRad = 0;
+    player.pos = { x: 11.2, z: 9.0 };
+
+    let timeToCapture = 0;
+    for (let step = 1; step <= 80; step++) {
+      // Keep mid-range separation while staying in direct sight
+      player.pos.x = Math.min(20, guard.pos.x + 3.8);
+      const res = stepEnemies({
+        dt: 0.05,
+        enemies: [guard],
+        commsPulses: [],
+        newSounds: [],
+        player,
+        floors: openFloors,
+        portals: PORTALS,
+        clockTimeSec: step * 0.05,
+        stats,
+        totalClues: 10,
+        nextId,
+      });
+      if (res.captureReport) {
+        timeToCapture = step * 0.05;
+        break;
+      }
+    }
+
+    expect(timeToCapture).toBeGreaterThanOrEqual(1.2);
+  });
+
+  // -------------------------------------------------------------------------
+  // 17. Round 3 Regression (Fable #5 + Nits): Crouch-Tailgating Rear Awareness, Peek Facing Check, Soft Guard Separation & Puzzle Clank Cap
+  // -------------------------------------------------------------------------
+  it('17. detects crouch-tailgating behind a guard within 3s, respects facing on Peek cancel, separates stacked guards, and caps puzzle clanks', () => {
+    const openFloor = makeOpenFloor();
+    const floors = makeFloorMap(openFloor);
+    let seq = 1;
+    const nextId = (p: string) => `${p}_${seq++}`;
+
+    // 17a. Crouch-tailgating 1.4m directly behind a guard raises suspicion and turns them around within 3s!
+    const guard = makeTestEnemy({
+      id: 'tail_guard',
+      name: 'Watchman Mercer',
+      archetype: 'watchman',
+      floor: 1,
+      pos: { x: 10.0, z: 9.0 },
+      facingRad: 0, // facing east (+X)
+      waypoints: [{ x: 10.0, z: 9.0 }],
+      pauseSec: 5.0,
+      behavior: 'pause',
+      pauseTimer: 5.0,
+    });
+    const tailgater = makeTestPlayer({
+      floor: 1,
+      pos: { x: 8.6, z: 9.0 }, // 1.4m directly BEHIND guard (-X)
+      crouching: true,
+      lightLevel: 0.25,
+    });
+    const stats = makeStats();
+
+    let turnedAround = false;
+    let timeTurned = Infinity;
+    for (let step = 1; step <= 60; step++) {
+      stepEnemies({
+        dt: 0.05,
+        enemies: [guard],
+        commsPulses: [],
+        newSounds: [],
+        player: tailgater,
+        floors,
+        portals: PORTALS,
+        clockTimeSec: step * 0.05,
+        stats,
+        totalClues: 10,
+        nextId,
+      });
+      // Facing west (toward player at -X, angle ~ ±π)
+      const angleToPlayer = Math.atan2(
+        tailgater.pos.z - guard.pos.z,
+        tailgater.pos.x - guard.pos.x
+      );
+      if (Math.abs(normalizeAngle(guard.facingRad - angleToPlayer)) < 0.4) {
+        turnedAround = true;
+        timeTurned = step * 0.05;
+        break;
+      }
+    }
+
+    expect(turnedAround).toBe(true);
+    expect(timeTurned).toBeLessThanOrEqual(3.0);
+    expect(guard.suspicion).toBeGreaterThanOrEqual(12);
+
+    // 17b. Portal Peek proximity cancel respects facing/approach (a guard 2.1m away facing strictly away and paused does NOT insta-cancel at 0 suspicion)
+    const awayGuard = makeTestEnemy({
+      id: 'away_guard',
+      floor: 1,
+      pos: { x: 10.0, z: 9.0 },
+      facingRad: 0, // facing east, away from player at x=7.9
+      behavior: 'pause',
+      pauseTimer: 5.0,
+      waypoints: [{ x: 14.0, z: 9.0 }],
+    });
+    const peekingPlayer = makeTestPlayer({
+      floor: 1,
+      pos: { x: 7.9, z: 9.0 }, // 2.1m behind guard (outside 1.55m crouch rear awareness, inside 2.4m)
+      crouching: true,
+      peekingPortalId: 'grate_courtyard_cistern',
+      peekTargetFloor: 0,
+      peekTargetPos: { x: 7.5, z: 11.2 },
+    });
+
+    stepEnemies({
+      dt: 0.05,
+      enemies: [awayGuard],
+      commsPulses: [],
+      newSounds: [],
+      player: peekingPlayer,
+      floors,
+      portals: PORTALS,
+      clockTimeSec: 0,
+      stats,
+      totalClues: 10,
+      nextId,
+    });
+    expect(peekingPlayer.peekingPortalId).toBe('grate_courtyard_cistern');
+
+    // 17c. Guard-to-guard soft separation pushes two co-located guards apart
+    const gA = makeTestEnemy({
+      id: 'gA',
+      floor: 1,
+      pos: { x: 10.0, z: 9.0 },
+      behavior: 'pause',
+      pauseTimer: 5.0,
+    });
+    const gB = makeTestEnemy({
+      id: 'gB',
+      floor: 1,
+      pos: { x: 10.05, z: 9.0 },
+      behavior: 'pause',
+      pauseTimer: 5.0,
+    });
+    const farPlayer = makeTestPlayer({ floor: 2, pos: { x: 2, z: 2 } });
+    for (let i = 0; i < 15; i++) {
+      stepEnemies({
+        dt: 0.05,
+        enemies: [gA, gB],
+        commsPulses: [],
+        newSounds: [],
+        player: farPlayer,
+        floors,
+        portals: PORTALS,
+        clockTimeSec: i * 0.05,
+        stats,
+        totalClues: 10,
+        nextId,
+      });
+    }
+    expect(Math.hypot(gB.pos.x - gA.pos.x, gB.pos.z - gA.pos.z)).toBeGreaterThanOrEqual(0.75);
+
+    // 17d. Wrong puzzle guesses cap queued mechanical clanks to at most 1 per puzzle session
+    const sim = new GameSimulation();
+    sim.startGame();
+    const safe = getInteractableById('curator_safe')!;
+    sim.getState().player.floor = 2;
+    sim.getState().player.pos = { x: safe.pos.x, z: safe.pos.z };
+    sim.interactOrTraverse();
+    expect(sim.getState().phase).toBe('puzzle');
+
+    sim.submitPuzzleSolution('cryptex', '111');
+    sim.submitPuzzleSolution('cryptex', '222');
+    sim.submitPuzzleSolution('cryptex', '333');
+    const mechEvents = sim.getState().soundEvents.filter((e) => e.kind === 'mechanical');
+    expect(mechEvents.length).toBe(1);
+  });
+
+  // -------------------------------------------------------------------------
+  // 18. Round 3 Regression (Fable #5): All 20 Portal Endpoints Stay Safe & Clear of Patrols Over Full 60s Cycle
+  // -------------------------------------------------------------------------
+  it('18. verifies all 20 portal endpoints stay clear of unalerted patrols (>= 2.0m clearance & 0 suspicion) over a full 60s cycle', () => {
+    const endpoints: Array<{ label: string; floor: FloorId; pos: { x: number; z: number } }> = [];
+    for (const p of PORTALS) {
+      endpoints.push({ label: `${p.id}:from(F${p.fromFloor})`, floor: p.fromFloor, pos: p.fromPos });
+      if (p.bidirectional || p.toFloor !== p.fromFloor) {
+        endpoints.push({ label: `${p.id}:to(F${p.toFloor})`, floor: p.toFloor, pos: p.toPos });
+      }
+    }
+
+    // Run ONE 60-second unalerted patrol simulation across all 5 floors (player parked out of sight on dummy state)
+    const sim = new GameSimulation();
+    sim.startGame();
+
+    const violations: string[] = [];
+    const floorMap = makeFloorMap();
+
+    // Record every guard's trajectory over 60 seconds (dt = 0.1s -> 600 steps)
+    // Park player on floor 1 safe alcove so guards patrol completely unalerted
+    for (let step = 0; step < 600; step++) {
+      const s = sim.getState();
+      // Keep player safely behind arrival hedge so all 12 guards execute pure unalerted patrol cycles
+      s.player.floor = 1;
+      s.player.pos = { x: 2.2, z: 15.8 };
+      sim.step(0.1, { ...IDLE_INPUT, crouch: true });
+
+      const cur = sim.getState();
+      for (const ep of endpoints) {
+        const fl = floorMap[ep.floor];
+        for (const e of cur.enemies) {
+          if (e.floor !== ep.floor) continue;
+          const d = Math.hypot(ep.pos.x - e.pos.x, ep.pos.z - e.pos.z);
+          if (d < 2.0) {
+            violations.push(
+              `${ep.label} brushed by ${e.id} at t=${(step * 0.1).toFixed(1)}s (dist=${d.toFixed(2)}m)`
+            );
+            continue;
+          }
+          // Also check if guard's unalerted vision cone can see a stationary crouched player on the portal tile
+          const spec = ENEMY_SPECS[e.archetype];
+          const light = getLightLevelAt(ep.floor, ep.pos, cur.clockTimeSec);
+          const effRange = getEffectiveVisionRange(e.archetype, light, true);
+          if (d <= effRange && hasLineOfSight(fl, e.pos, ep.pos)) {
+            const ang = Math.atan2(ep.pos.z - e.pos.z, ep.pos.x - e.pos.x);
+            const diff = Math.abs(normalizeAngle(ang - e.facingRad));
+            if (diff <= spec.peripheralHalfAngleRad) {
+              violations.push(
+                `${ep.label} seen by ${e.id} at t=${(step * 0.1).toFixed(1)}s (dist=${d.toFixed(2)}m)`
+              );
+            }
+          }
+        }
+      }
+      if (violations.length >= 10) break;
+    }
+
+    expect(violations, `Portal 60s patrol violations:\n${violations.join('\n')}`).toEqual([]);
   });
 });

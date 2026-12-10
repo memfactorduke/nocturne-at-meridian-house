@@ -55,6 +55,7 @@ export function TitleScreen({ onBegin }: TitleScreenProps) {
       </div>
 
       <div className="title-content">
+        <div className="title-scrim" aria-hidden="true" />
         <Sunburst />
         <div className="title-eyebrow">HARBOR DISTRICT · OCTOBER 1926</div>
         <h1 className="title-heading">

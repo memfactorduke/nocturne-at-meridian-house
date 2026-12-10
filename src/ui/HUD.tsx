@@ -164,6 +164,14 @@ export interface TouchDir {
   right: boolean;
 }
 
+export interface OffscreenThreat {
+  id: string;
+  angleRad: number;
+  stage: 'curious' | 'alarmed' | 'approaching';
+  suspicion: number;
+  dist: number;
+}
+
 export interface HUDActions {
   rotateCamera: (delta: 1 | -1) => void;
   toggleNotebook: () => void;
@@ -180,13 +188,20 @@ export interface HUDActions {
 interface HUDProps {
   state: GameState;
   actions: HUDActions;
+  offscreenThreats?: OffscreenThreat[];
+}
+
+function compactTutorialCopy(text: string): string {
+  return text
+    .replace(/\bF Peek Portal\b/g, 'F Peek')
+    .replace(/\bSpace Interact\b/g, 'Space Act');
 }
 
 /* ------------------------------------------------------------------ */
 /* HUD root                                                            */
 /* ------------------------------------------------------------------ */
 
-export function HUD({ state, actions }: HUDProps) {
+export function HUD({ state, actions, offscreenThreats = [] }: HUDProps) {
   const narrow = useMediaQuery('(max-width: 1000px)');
   const touchMode = useMediaQuery('(pointer: coarse), (max-width: 760px)');
   const headerRef = useRef<HTMLDivElement>(null);
@@ -213,6 +228,9 @@ export function HUD({ state, actions }: HUDProps) {
     <div ref={hudRef} className={`hud${narrow ? ' narrow' : ''}`} data-testid="hud">
       {player.aetherActive && <AetherOverlay />}
       {peeking && <PeekOverlay />}
+      {!player.aetherActive && offscreenThreats.length > 0 && (
+        <OffscreenThreatIndicators threats={offscreenThreats} narrow={narrow} />
+      )}
 
       <div className="hud-top-left" ref={headerRef}>
         <FloorPanel state={state} />
@@ -229,7 +247,11 @@ export function HUD({ state, actions }: HUDProps) {
           </div>
         )}
         <AlertBanner state={state} />
-        {showTutorial && <div className="tutorial-line tutorial-strip">{state.tutorialText}</div>}
+        {showTutorial && (
+          <div className="tutorial-line tutorial-strip" data-testid="tutorial-strip">
+            {compactTutorialCopy(state.tutorialText!)}
+          </div>
+        )}
         {narrow && toasts}
       </div>
 
@@ -847,6 +869,55 @@ function TouchActions({ state, actions }: HUDProps) {
         <Hand size={17} />
         <span>{peeking ? 'GO' : 'ACT'}</span>
       </button>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Edge-of-screen off-screen threat arrows                             */
+/* ------------------------------------------------------------------ */
+
+function OffscreenThreatIndicators({ threats, narrow }: { threats: OffscreenThreat[]; narrow: boolean }) {
+  const halfW = narrow ? 0.43 : 0.455;
+  const halfH = narrow ? 0.28 : 0.36;
+  const centerY = narrow ? 48 : 50;
+
+  return (
+    <div className="threat-edge-layer" data-testid="offscreen-threats" aria-hidden="true">
+      {threats.slice(0, 4).map((t) => {
+        const cos = Math.cos(t.angleRad);
+        const sin = Math.sin(t.angleRad);
+        const tx = Math.abs(cos) > 1e-4 ? halfW / Math.abs(cos) : 999;
+        const ty = Math.abs(sin) > 1e-4 ? halfH / Math.abs(sin) : 999;
+        const scale = Math.min(tx, ty);
+        const leftPct = 50 + cos * scale * 100;
+        let topPct = centerY + sin * scale * 100;
+        // Keep edge arrows clear of top-left Floor/Telemetry HUD and top-right Controls bar.
+        if (!narrow) {
+          if (leftPct < 24 && topPct < 31) topPct = 31;
+          else if (leftPct > 70 && topPct < 13) topPct = 13;
+          else if (leftPct > 75 && topPct > 78) topPct = 78;
+        }
+        const badge = t.stage === 'alarmed' ? '!' : t.stage === 'curious' ? '?' : `${Math.max(1, Math.round(t.dist))}m`;
+        return (
+          <div
+            key={t.id}
+            className={`threat-arrow stage-${t.stage}`}
+            data-testid="offscreen-threat"
+            data-stage={t.stage}
+            style={{ left: `${leftPct.toFixed(2)}%`, top: `${topPct.toFixed(2)}%` }}
+          >
+            <svg
+              className="threat-chevron"
+              viewBox="0 0 24 24"
+              style={{ transform: `rotate(${t.angleRad.toFixed(3)}rad)` }}
+            >
+              <path d="M5 4 L21 12 L5 20 L9.5 12 Z" fill="currentColor" />
+            </svg>
+            <span className="threat-badge">{badge}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }

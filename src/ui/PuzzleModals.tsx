@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { ChevronDown, ChevronUp, Compass, KeyRound, LockOpen, ScrollText, Telescope, TriangleAlert, X } from 'lucide-react';
 import type { ClueDef, GameState } from '../types/game';
-import { allClues, getClue } from './HUD';
+import { getClue } from './HUD';
 
 type SubmitFn = (type: 'cryptex' | 'telescope', value: string | number) => { solved: boolean; feedback: string } | void;
 
@@ -12,32 +12,34 @@ interface PuzzleProps {
   onClose: () => void;
 }
 
-const CRYPTEX_CLUES = ['foyer_ledger', 'portrait_trio'];
-const TELESCOPE_CLUES = ['sluice_plate', 'cartographer_globe'];
 const ROMAN = ['—', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'];
 
-function useReferenceClues(state: GameState, ids: string[]) {
+function useAllDiscoveredFieldNotes(state: GameState): ClueDef[] {
   return useMemo(() => {
-    const known = new Set(allClues().map((c) => c.id));
-    const expected = ids.filter((id) => known.has(id));
-    const discovered = new Set(state.player.discoveredClues);
-    if (expected.length === 0) {
-      // Data uses different ids — fall back to every discovered clue except the opening telegram.
-      const found = state.player.discoveredClues
-        .map((id) => getClue(id))
-        .filter((c): c is ClueDef => !!c && c.category !== 'telegram');
-      return { found, missing: 0 };
-    }
-    const found = expected.filter((id) => discovered.has(id)).map((id) => getClue(id)!) as ClueDef[];
-    return { found, missing: expected.length - found.length };
-  }, [state.player.discoveredClues, ids]);
+    const all = state.player.discoveredClues
+      .map((id) => getClue(id))
+      .filter((c): c is ClueDef => !!c);
+    const nonTelegram = all.filter((c) => c.category !== 'telegram' && c.id !== 'torn_telegram');
+    const list = nonTelegram.length > 0 ? nonTelegram : all;
+    return [...list].reverse();
+  }, [state.player.discoveredClues]);
 }
 
-function ReferenceDrawer({ state, ids, title }: { state: GameState; ids: string[]; title: string }) {
-  const { found, missing } = useReferenceClues(state, ids);
+function ReferenceDrawer({ state }: { state: GameState }) {
+  const notes = useAllDiscoveredFieldNotes(state);
   const [collapsed, setCollapsed] = useState(true);
+  const drawerRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!collapsed) {
+      requestAnimationFrame(() => {
+        drawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    }
+  }, [collapsed]);
+
   return (
-    <aside className={`ref-drawer${collapsed ? ' collapsed' : ''}`} data-testid="ref-drawer">
+    <aside ref={drawerRef} className={`ref-drawer${collapsed ? ' collapsed' : ''}`} data-testid="ref-drawer">
       <button
         className="ref-drawer-toggle btn-ghost"
         onClick={() => setCollapsed((c) => !c)}
@@ -46,30 +48,27 @@ function ReferenceDrawer({ state, ids, title }: { state: GameState; ids: string[
       >
         <span className="ref-toggle-left">
           <ScrollText size={13} />
-          {collapsed ? `Consult Field Notes (${found.length})` : `Hide Field Notes (${found.length})`}
+          {collapsed ? `Consult Field Notes (${notes.length})` : `Hide Field Notes (${notes.length})`}
         </span>
         {collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
       </button>
       <div className="ref-drawer-content">
         <div className="eyebrow">
           <ScrollText size={11} style={{ verticalAlign: '-1px', marginRight: 6 }} />
-          {title}
+          Discovered Field Notes
         </div>
-        <div className="ref-clue-list">
-          {found.map((c) => (
-            <div className="ref-clue" key={c.id}>
-              <div className="ref-clue-title">{c.title}</div>
-              <div className="ref-clue-text">“{c.excerpt}”</div>
-            </div>
-          ))}
-        </div>
-        {missing > 0 && (
-          <div className="ref-missing">
-            {missing === 1 ? 'One relevant record is' : `${missing} relevant records are`} not yet in your notebook. Somewhere in
-            the house, someone wrote this down.
+        {notes.length > 0 ? (
+          <div className="ref-clue-list">
+            {notes.map((c) => (
+              <div className="ref-clue" key={c.id} data-clue={c.id}>
+                <div className="ref-clue-title">{c.title}</div>
+                <div className="ref-clue-text">“{c.excerpt}”</div>
+              </div>
+            ))}
           </div>
+        ) : (
+          <div className="ref-missing">No field notes recorded yet. Search Meridian House for clues.</div>
         )}
-        {found.length === 0 && missing === 0 && <div className="ref-missing">No notes yet.</div>}
       </div>
     </aside>
   );
@@ -275,7 +274,7 @@ export function CryptexModal({ state, onSubmit, onClose }: PuzzleProps) {
                 </span>
               </div>
             </div>
-            <ReferenceDrawer state={state} ids={CRYPTEX_CLUES} title="Notebook references" />
+            <ReferenceDrawer state={state} />
           </div>
         </div>
       </div>
@@ -369,7 +368,7 @@ export function TelescopeModal({ state, onSubmit, onClose }: PuzzleProps) {
 
   return (
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()} data-testid="telescope-modal">
-      <div className="modal puzzle-modal" role="dialog" aria-label="Great Meridian Telescope">
+      <div className="modal puzzle-modal telescope-modal" role="dialog" aria-label="Great Meridian Telescope">
         <div className="modal-header">
           <div>
             <div className="eyebrow">Observatory Dome · Great Meridian Telescope</div>
@@ -381,160 +380,164 @@ export function TelescopeModal({ state, onSubmit, onClose }: PuzzleProps) {
         </div>
         <div className="modal-body">
           <div className="puzzle-layout">
-            <div className="puzzle-stage">
-              <div key={shakeKey} className={`rose-wrap${shakeKey > 0 && !solved ? ' shake' : ''}`}>
-                <svg
-                  ref={svgRef}
-                  className="rose-svg"
-                  viewBox="0 0 400 400"
-                  data-testid="compass-rose"
-                  onPointerDown={(e) => {
-                    dragging.current = e.pointerId;
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                    const a = angleFromEvent(e);
-                    if (a !== null) setAngle(a);
-                  }}
-                  onPointerMove={(e) => {
-                    if (dragging.current !== e.pointerId) return;
-                    const a = angleFromEvent(e);
-                    if (a !== null) setAngle(a);
-                  }}
-                  onPointerUp={() => (dragging.current = null)}
-                  onPointerCancel={() => (dragging.current = null)}
-                >
-                  <defs>
-                    <radialGradient id="rose-bg" cx="50%" cy="45%" r="60%">
-                      <stop offset="0%" stopColor="#1c2236" />
-                      <stop offset="100%" stopColor="#080b14" />
-                    </radialGradient>
-                    <linearGradient id="brass-g" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#f6dc9c" />
-                      <stop offset="55%" stopColor="#d4a853" />
-                      <stop offset="100%" stopColor="#7a5a22" />
-                    </linearGradient>
-                  </defs>
-                  <circle cx={C} cy={C} r={196} fill="url(#brass-g)" />
-                  <circle cx={C} cy={C} r={190} fill="url(#rose-bg)" stroke="#2a2214" strokeWidth={2} />
-                  <circle cx={C} cy={C} r={160} fill="none" stroke="rgba(212,168,83,0.25)" />
-                  <circle cx={C} cy={C} r={110} fill="none" stroke="rgba(212,168,83,0.18)" strokeDasharray="2 5" />
-                  {ticks.map((t, i) => (
-                    <line
-                      key={i}
-                      x1={t.x1}
-                      y1={t.y1}
-                      x2={t.x2}
-                      y2={t.y2}
-                      stroke={t.major ? '#f0cf86' : t.mid ? 'rgba(240,207,134,0.7)' : 'rgba(240,207,134,0.38)'}
-                      strokeWidth={t.major ? 2 : 1}
-                    />
-                  ))}
-                  {Array.from({ length: 12 }, (_, i) => i * 30).map((d) => {
-                    const p = polar(C, C, 150, d);
-                    return (
-                      <text
-                        key={d}
-                        x={p.x}
-                        y={p.y}
-                        textAnchor="middle"
-                        dominantBaseline="central"
-                        fontFamily="JetBrains Mono, monospace"
-                        fontSize={10}
-                        fill="rgba(242,234,216,0.55)"
-                      >
-                        {String(d).padStart(3, '0')}
-                      </text>
-                    );
-                  })}
-                  {/* Eight-point Art Deco star, kept dim so the needle reads first */}
-                  <g opacity={0.42}>
-                  {[0, 45, 90, 135, 180, 225, 270, 315].map((d) => {
-                    const long = d % 90 === 0;
-                    const tip = polar(C, C, long ? 100 : 66, d);
-                    const l = polar(C, C, 18, d - 45);
-                    const r = polar(C, C, 18, d + 45);
-                    return (
-                      <g key={d}>
-                        <polygon points={`${C},${C} ${l.x},${l.y} ${tip.x},${tip.y}`} fill={long ? '#d4a853' : 'rgba(212,168,83,0.55)'} />
-                        <polygon points={`${C},${C} ${r.x},${r.y} ${tip.x},${tip.y}`} fill={long ? '#8a6a2c' : 'rgba(138,106,44,0.55)'} />
-                      </g>
-                    );
-                  })}
-                  </g>
-                  {(['N', 'E', 'S', 'W'] as const).map((c, i) => {
-                    const p = polar(C, C, 124, i * 90);
-                    return (
-                      <text
-                        key={c}
-                        x={p.x}
-                        y={p.y}
-                        textAnchor="middle"
-                        dominantBaseline="central"
-                        fontFamily="Cinzel, serif"
-                        fontWeight={700}
-                        fontSize={20}
-                        fill={c === 'N' ? '#e5484d' : '#f2ead8'}
-                      >
-                        {c}
-                      </text>
-                    );
-                  })}
-                  {/* Telescope needle */}
-                  <g style={{ transform: `rotate(${visualDeg}deg)`, transformOrigin: '200px 200px', transition: 'transform 180ms cubic-bezier(0.22,1,0.36,1)' }}>
-                    <polygon points={`${C - 7},${C} ${C},${C - 176} ${C + 7},${C}`} fill={solved ? '#5fd39a' : '#f0cf86'} stroke="#2a1d08" strokeWidth={1} />
-                    <polygon points={`${C - 5},${C} ${C},${C + 40} ${C + 5},${C}`} fill="#8a6a2c" />
-                    <circle cx={C} cy={C - 176} r={4} fill={solved ? '#5fd39a' : '#48d6e8'} />
-                  </g>
-                  <circle cx={C} cy={C} r={10} fill="url(#brass-g)" stroke="#2a1d08" />
-                  <circle cx={C} cy={C} r={3} fill="#2a1d08" />
-                </svg>
+            <div className="telescope-stage">
+              <div className="telescope-dial-col">
+                <div key={shakeKey} className={`rose-wrap${shakeKey > 0 && !solved ? ' shake' : ''}`}>
+                  <svg
+                    ref={svgRef}
+                    className="rose-svg"
+                    viewBox="0 0 400 400"
+                    data-testid="compass-rose"
+                    onPointerDown={(e) => {
+                      dragging.current = e.pointerId;
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      const a = angleFromEvent(e);
+                      if (a !== null) setAngle(a);
+                    }}
+                    onPointerMove={(e) => {
+                      if (dragging.current !== e.pointerId) return;
+                      const a = angleFromEvent(e);
+                      if (a !== null) setAngle(a);
+                    }}
+                    onPointerUp={() => (dragging.current = null)}
+                    onPointerCancel={() => (dragging.current = null)}
+                  >
+                    <defs>
+                      <radialGradient id="rose-bg" cx="50%" cy="45%" r="60%">
+                        <stop offset="0%" stopColor="#1c2236" />
+                        <stop offset="100%" stopColor="#080b14" />
+                      </radialGradient>
+                      <linearGradient id="brass-g" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#f6dc9c" />
+                        <stop offset="55%" stopColor="#d4a853" />
+                        <stop offset="100%" stopColor="#7a5a22" />
+                      </linearGradient>
+                    </defs>
+                    <circle cx={C} cy={C} r={196} fill="url(#brass-g)" />
+                    <circle cx={C} cy={C} r={190} fill="url(#rose-bg)" stroke="#2a2214" strokeWidth={2} />
+                    <circle cx={C} cy={C} r={160} fill="none" stroke="rgba(212,168,83,0.25)" />
+                    <circle cx={C} cy={C} r={110} fill="none" stroke="rgba(212,168,83,0.18)" strokeDasharray="2 5" />
+                    {ticks.map((t, i) => (
+                      <line
+                        key={i}
+                        x1={t.x1}
+                        y1={t.y1}
+                        x2={t.x2}
+                        y2={t.y2}
+                        stroke={t.major ? '#f0cf86' : t.mid ? 'rgba(240,207,134,0.7)' : 'rgba(240,207,134,0.38)'}
+                        strokeWidth={t.major ? 2 : 1}
+                      />
+                    ))}
+                    {Array.from({ length: 12 }, (_, i) => i * 30).map((d) => {
+                      const p = polar(C, C, 150, d);
+                      return (
+                        <text
+                          key={d}
+                          x={p.x}
+                          y={p.y}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fontFamily="JetBrains Mono, monospace"
+                          fontSize={10}
+                          fill="rgba(242,234,216,0.55)"
+                        >
+                          {String(d).padStart(3, '0')}
+                        </text>
+                      );
+                    })}
+                    {/* Eight-point Art Deco star, kept dim so the needle reads first */}
+                    <g opacity={0.42}>
+                      {[0, 45, 90, 135, 180, 225, 270, 315].map((d) => {
+                        const long = d % 90 === 0;
+                        const tip = polar(C, C, long ? 100 : 66, d);
+                        const l = polar(C, C, 18, d - 45);
+                        const r = polar(C, C, 18, d + 45);
+                        return (
+                          <g key={d}>
+                            <polygon points={`${C},${C} ${l.x},${l.y} ${tip.x},${tip.y}`} fill={long ? '#d4a853' : 'rgba(212,168,83,0.55)'} />
+                            <polygon points={`${C},${C} ${r.x},${r.y} ${tip.x},${tip.y}`} fill={long ? '#8a6a2c' : 'rgba(138,106,44,0.55)'} />
+                          </g>
+                        );
+                      })}
+                    </g>
+                    {(['N', 'E', 'S', 'W'] as const).map((c, i) => {
+                      const p = polar(C, C, 124, i * 90);
+                      return (
+                        <text
+                          key={c}
+                          x={p.x}
+                          y={p.y}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fontFamily="Cinzel, serif"
+                          fontWeight={700}
+                          fontSize={20}
+                          fill={c === 'N' ? '#e5484d' : '#f2ead8'}
+                        >
+                          {c}
+                        </text>
+                      );
+                    })}
+                    {/* Telescope needle */}
+                    <g style={{ transform: `rotate(${visualDeg}deg)`, transformOrigin: '200px 200px', transition: 'transform 180ms cubic-bezier(0.22,1,0.36,1)' }}>
+                      <polygon points={`${C - 7},${C} ${C},${C - 176} ${C + 7},${C}`} fill={solved ? '#5fd39a' : '#f0cf86'} stroke="#2a1d08" strokeWidth={1} />
+                      <polygon points={`${C - 5},${C} ${C},${C + 40} ${C + 5},${C}`} fill="#8a6a2c" />
+                      <circle cx={C} cy={C - 176} r={4} fill={solved ? '#5fd39a' : '#48d6e8'} />
+                    </g>
+                    <circle cx={C} cy={C} r={10} fill="url(#brass-g)" stroke="#2a1d08" />
+                    <circle cx={C} cy={C} r={3} fill="#2a1d08" />
+                  </svg>
+                </div>
               </div>
 
-              <div className="rose-readout">
-                <span className="rose-deg" data-testid="azimuth-readout">
-                  {String(deg).padStart(3, '0')}°
-                </span>
-                <span className="rose-dir">{dirName}</span>
-              </div>
+              <div className="telescope-controls">
+                <div className="rose-readout">
+                  <span className="rose-deg" data-testid="azimuth-readout">
+                    {String(deg).padStart(3, '0')}°
+                  </span>
+                  <span className="rose-dir">{dirName}</span>
+                </div>
 
-              <div className="rose-step-row">
-                <button className="btn-ghost" onClick={() => setAngle(deg - 15)} aria-label="-15 degrees">
-                  −15°
-                </button>
-                <button className="btn-ghost" onClick={() => setAngle(deg - 5)} aria-label="-5 degrees">
-                  −5°
-                </button>
-                <button className="btn-ghost" onClick={() => setAngle(deg + 5)} aria-label="+5 degrees">
-                  +5°
-                </button>
-                <button className="btn-ghost" onClick={() => setAngle(deg + 15)} aria-label="+15 degrees">
-                  +15°
-                </button>
-              </div>
+                <div className="rose-step-row">
+                  <button className="btn-ghost" onClick={() => setAngle(deg - 15)} aria-label="-15 degrees">
+                    −15°
+                  </button>
+                  <button className="btn-ghost" onClick={() => setAngle(deg - 5)} aria-label="-5 degrees">
+                    −5°
+                  </button>
+                  <button className="btn-ghost" onClick={() => setAngle(deg + 5)} aria-label="+5 degrees">
+                    +5°
+                  </button>
+                  <button className="btn-ghost" onClick={() => setAngle(deg + 15)} aria-label="+15 degrees">
+                    +15°
+                  </button>
+                </div>
 
-              <div className={`puzzle-feedback ${feedback.tone}`} data-testid="puzzle-feedback" role="status">
-                {feedback.tone === 'error' && <TriangleAlert size={14} />}
-                {feedback.tone === 'success' && <LockOpen size={14} />}
-                {feedback.text || 'Drag the brass needle or use ← → (Shift for 15°).'}
-              </div>
+                <div className={`puzzle-feedback ${feedback.tone}`} data-testid="puzzle-feedback" role="status">
+                  {feedback.tone === 'error' && <TriangleAlert size={14} />}
+                  {feedback.tone === 'success' && <LockOpen size={14} />}
+                  {feedback.text || 'Drag the brass needle or use ← → (Shift for 15°).'}
+                </div>
 
-              <button className="btn-brass" onClick={doSubmit} disabled={solved} data-testid="telescope-submit">
-                {solved ? <LockOpen size={16} /> : <Telescope size={16} />}
-                ALIGN &amp; LOCK AZIMUTH <kbd>Enter</kbd>
-              </button>
-              <div className="puzzle-hint-keys">
-                <span>
-                  <Compass size={12} /> drag the rose
-                </span>
-                <span>
-                  <kbd>←</kbd>
-                  <kbd>→</kbd> 5°
-                </span>
-                <span>
-                  <kbd>Esc</kbd> step away
-                </span>
+                <button className="btn-brass" onClick={doSubmit} disabled={solved} data-testid="telescope-submit">
+                  {solved ? <LockOpen size={16} /> : <Telescope size={16} />}
+                  ALIGN &amp; LOCK AZIMUTH <kbd>Enter</kbd>
+                </button>
+                <div className="puzzle-hint-keys">
+                  <span>
+                    <Compass size={12} /> drag the rose
+                  </span>
+                  <span>
+                    <kbd>←</kbd>
+                    <kbd>→</kbd> 5°
+                  </span>
+                  <span>
+                    <kbd>Esc</kbd> step away
+                  </span>
+                </div>
               </div>
             </div>
-            <ReferenceDrawer state={state} ids={TELESCOPE_CLUES} title="Star-chart references" />
+            <ReferenceDrawer state={state} />
           </div>
         </div>
       </div>

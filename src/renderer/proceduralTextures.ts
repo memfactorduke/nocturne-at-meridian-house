@@ -923,15 +923,15 @@ function genPortrait(kind: 'sol' | 'luna' | 'comet'): HTMLCanvasElement {
     ctx.fill();
   }
   ctx.restore();
-  // Numeral cartouche
-  const numeral = kind === 'sol' ? 'SOL · VII' : kind === 'luna' ? 'LUNA · III' : 'COMET · IX';
+  // Title cartouche (purely narrative — no raw numerals)
+  const title = kind === 'sol' ? 'HIGH MERIDIAN' : kind === 'luna' ? 'LOW TIDE' : 'HARBINGER';
   ctx.fillStyle = 'rgba(0,0,0,0.45)';
   ctx.fillRect(16, H - 56, W - 32, 26);
   ctx.fillStyle = '#e8c070';
-  ctx.font = 'bold 16px Georgia, serif';
+  ctx.font = 'bold 12px Georgia, serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(numeral, cx, H - 43);
+  ctx.fillText(title, cx, H - 43);
   // Gilt frame
   ctx.strokeStyle = '#b8862e';
   ctx.lineWidth = 14;

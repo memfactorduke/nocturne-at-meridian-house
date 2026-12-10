@@ -4,13 +4,23 @@ import { GameSimulation } from './engine/simulation';
 import { SceneRenderer } from './renderer/SceneRenderer';
 import { TitleScreen } from './ui/TitleScreen';
 import { ControlsModal, HUD } from './ui/HUD';
-import type { HUDActions, TouchDir } from './ui/HUD';
+import type { HUDActions, OffscreenThreat, TouchDir } from './ui/HUD';
 import { NotebookModal } from './ui/NotebookModal';
 import type { NotebookTab } from './ui/NotebookModal';
 import { PuzzleModals } from './ui/PuzzleModals';
 import { OutcomeModal } from './ui/OutcomeModal';
 
+type RendererWithExtras = SceneRenderer & {
+  adjustZoom?: (factorDelta: number) => void;
+  getOffscreenThreats?: (state: GameState) => OffscreenThreat[];
+};
+
 declare global {
+  interface ImportMeta {
+    readonly env?: {
+      readonly DEV?: boolean;
+    };
+  }
   interface Window {
     __MERIDIAN_DEBUG__?: {
       getState: () => GameState;
@@ -47,7 +57,8 @@ interface InputState {
 export function App() {
   const canvasRef = useRef<HTMLDivElement>(null);
   const [sim] = useState(() => new GameSimulation());
-  const rendererRef = useRef<SceneRenderer | null>(null);
+  const rendererRef = useRef<RendererWithExtras | null>(null);
+  const offscreenThreatsRef = useRef<OffscreenThreat[]>([]);
   const [, forceRender] = useReducer((x: number) => x + 1, 0);
   const [rendererError, setRendererError] = useState<string | null>(null);
   const [notebookTab, setNotebookTab] = useState<NotebookTab>('clues');
@@ -167,16 +178,67 @@ export function App() {
   useEffect(() => {
     const host = canvasRef.current;
     if (!host) return;
-    let renderer: SceneRenderer | null = null;
+    let renderer: RendererWithExtras | null = null;
     try {
-      renderer = new SceneRenderer(host);
+      renderer = new SceneRenderer(host) as RendererWithExtras;
       setRendererError(null);
     } catch (err) {
       console.error('[Meridian] SceneRenderer failed to initialise', err);
       setRendererError(err instanceof Error ? err.message : String(err));
     }
     rendererRef.current = renderer;
-    window.__MERIDIAN_DEBUG__ = { getState: () => sim.getState(), sim, renderer };
+    const exposeDebug =
+      Boolean(import.meta.env?.DEV) ||
+      (typeof window !== 'undefined' && window.location.search.includes('qa=1'));
+    if (exposeDebug) {
+      window.__MERIDIAN_DEBUG__ = { getState: () => sim.getState(), sim, renderer };
+    }
+
+    const canZoomNow = () => {
+      const s = sim.getState();
+      return s.phase === 'playing' && !s.notebookOpen && !s.controlsOpen;
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (!renderer?.adjustZoom || !canZoomNow()) return;
+      e.preventDefault();
+      const delta = Math.sign(e.deltaY) * Math.min(0.12, Math.max(0.03, Math.abs(e.deltaY) * 0.0008));
+      renderer.adjustZoom(delta);
+    };
+
+    let lastPinchDist: number | null = null;
+    const pinchDist = (touches: TouchList) => {
+      const dx = touches[0].clientX - touches[1].clientX;
+      const dy = touches[0].clientY - touches[1].clientY;
+      return Math.hypot(dx, dy);
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2 && canZoomNow()) {
+        lastPinchDist = pinchDist(e.touches);
+      } else {
+        lastPinchDist = null;
+      }
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && lastPinchDist !== null && renderer?.adjustZoom && canZoomNow()) {
+        e.preventDefault();
+        const dist = pinchDist(e.touches);
+        const delta = (lastPinchDist - dist) / 240;
+        lastPinchDist = dist;
+        if (Math.abs(delta) > 0.001) {
+          renderer.adjustZoom(delta);
+        }
+      }
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) lastPinchDist = null;
+    };
+
+    host.addEventListener('wheel', onWheel, { passive: false });
+    host.addEventListener('touchstart', onTouchStart, { passive: true });
+    host.addEventListener('touchmove', onTouchMove, { passive: false });
+    host.addEventListener('touchend', onTouchEnd, { passive: true });
+    host.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
     const buildInput = (): InputSnapshot => {
       const s = sim.getState();
@@ -216,6 +278,11 @@ export function App() {
       if (renderer) {
         try {
           renderer.render(s, dt);
+          if (s.phase === 'playing' && typeof renderer.getOffscreenThreats === 'function') {
+            offscreenThreatsRef.current = renderer.getOffscreenThreats(s);
+          } else {
+            offscreenThreatsRef.current = [];
+          }
         } catch (err) {
           if (!loggedRenderError) console.error('[Meridian] render failed', err);
           loggedRenderError = true;
@@ -238,6 +305,11 @@ export function App() {
 
     return () => {
       cancelAnimationFrame(raf);
+      host.removeEventListener('wheel', onWheel);
+      host.removeEventListener('touchstart', onTouchStart);
+      host.removeEventListener('touchmove', onTouchMove);
+      host.removeEventListener('touchend', onTouchEnd);
+      host.removeEventListener('touchcancel', onTouchEnd);
       window.removeEventListener('resize', onResize);
       window.visualViewport?.removeEventListener('resize', onResize);
       try {
@@ -247,6 +319,7 @@ export function App() {
       }
       while (host.firstChild) host.removeChild(host.firstChild);
       rendererRef.current = null;
+      offscreenThreatsRef.current = [];
       if (window.__MERIDIAN_DEBUG__?.sim === sim) delete window.__MERIDIAN_DEBUG__;
     };
   }, [sim]);
@@ -398,7 +471,7 @@ export function App() {
 
       <div className="ui-layer">
         {phase === 'title' && <TitleScreen onBegin={begin} />}
-        {inMission && <HUD state={state} actions={hudActions} />}
+        {inMission && <HUD state={state} actions={hudActions} offscreenThreats={offscreenThreatsRef.current} />}
         {state.notebookOpen && inMission && (
           <NotebookModal
             key={`nb-${notebookTab}`}

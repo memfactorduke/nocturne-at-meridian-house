@@ -30,9 +30,9 @@ export const CLUES: ClueDef[] = [
     floor: 1,
     category: 'ledger',
     excerpt:
-      'Vance’s Vault Rule: First dial is the Sun’s hour, second is the Moon’s phase, third is the Comet’s tail — read from the Gallery Trio.',
+      'Vance’s Vault Rule: First drum takes the zenith sun, second the crescent tide, third the blazing harbinger.',
     deductionNote:
-      'Establishes the three-dial vault sequence: Sun, then Moon, then Comet.',
+      'Orders three celestial motifs for the curator’s brass vault.',
   },
   {
     id: 'guardhouse_memo',
@@ -52,9 +52,9 @@ export const CLUES: ClueDef[] = [
     floor: 0,
     category: 'ledger',
     excerpt:
-      'Main steam pressure bled off for the night — both the freight lift and the roof dome shutter hydraulics run off the east steam valve. Mind the hiss; it wakes the brass hounds. Spare service key hangs by the east sluice.',
+      'Pressure bled out of the cellar steam main before midnight — the lift cage won’t stir and the roof dome’s hydraulic gauge reads zero. Left the spare brass service key on the east sluice hook.',
     deductionNote:
-      'Pressurizing the boiler steam line restores both the freight lift and the observatory dome hydraulics, though the valve echoes loudly.',
+      'The cellar steam main feeds both the freight lift and the observatory dome hydraulics; a spare service key hangs by the east sluice.',
   },
   {
     id: 'sluice_plate',
@@ -63,9 +63,9 @@ export const CLUES: ClueDef[] = [
     floor: 0,
     category: 'inscription',
     excerpt:
-      'S.S. Albatross lost at bearing WEST-SOUTHWEST — Sector IV of the Brass Rose.',
+      'S.S. Albatross lost at dusk — four brass sectors clockwise from True North, thirty degrees south of due West.',
     deductionNote:
-      'Records the wreck bearing of the S.S. Albatross as Sector IV of the Brass Rose.',
+      'Fixes the wreck’s bearing on the Meridian Brass Rose.',
   },
   {
     id: 'portrait_trio',
@@ -74,9 +74,9 @@ export const CLUES: ClueDef[] = [
     floor: 2,
     category: 'inscription',
     excerpt:
-      'Three gilded oils hang along the north gallery: LUNA III — COMET IX — SOL VII.',
+      'Three gilded canvases line the north wall: "Low Tide at Crescent" — three silver ripples under a gibbous moon; "Harbinger" — a nine-tailed comet blazing past the headland; "High Meridian" — seven brass bells chiming beneath the zenith sun.',
     deductionNote:
-      'Each gilded canvas pairs a celestial emblem with a Roman numeral — not necessarily hung in vault order.',
+      'Three celestial canvases, each counting a recurring emblem in gold leaf.',
   },
   {
     id: 'cartographer_globe',
@@ -85,9 +85,9 @@ export const CLUES: ClueDef[] = [
     floor: 2,
     category: 'inscription',
     excerpt:
-      'Brass Compass Rose: Sector I = 060°, Sector II = 120°, Sector III = 180°, Sector IV = 240°, Sector V = 300°.',
+      'Meridian Brass Rose: Six equal sectors divide the full horizon clockwise from True North (000°).',
     deductionNote:
-      'Converts the five sectors of the Brass Compass Rose into compass degrees.',
+      'Six equal sectors span the 360° compass rose from North.',
   },
   {
     id: 'burned_blueprint',
@@ -96,9 +96,9 @@ export const CLUES: ClueDef[] = [
     floor: 2,
     category: 'blueprint',
     excerpt:
-      'Seat the Master Escapement Gear in the Belfry Clockwork to unbolt the Skylight Hatch up to the Glass Dome Roof. Beware the midnight chime — it rings across the belfry. Margin note: dome hydraulics share the cellar steam main.',
+      '—escapement wheel pulled from the belfry clockwork for safekeeping. When the pendulum halts at twelve, the skylight bolts retract into the masonry. Careful: the bronze chime echoes through the upper shaft.',
     deductionNote:
-      'The escapement gear drives the belfry bolt linkage to the dome hatch, while the observatory dome itself draws hydraulic pressure from the cellar steam main.',
+      'Fragmentary horology notes tying the missing escapement wheel to the belfry pendulum and skylight bolts.',
   },
   {
     id: 'syndicate_dossier',
@@ -149,9 +149,9 @@ export const MYSTERY_HINTS: MysteryHintTier[] = [
     id: 'stage_safe',
     conditionFlag: 'safe_opened',
     subtle:
-      'Begin with what Vance left in plain sight: inspect the Foyer Registry Ledger on 1F and search the 2F Velvet Gallery to crack the Curator’s Brass Safe.',
+      'Begin with what Vance left in plain sight: inspect the Foyer Registry Ledger on 1F and study the three canvases along the 2F Velvet Gallery north wall.',
     direct:
-      'Match Vance’s Vault Rule (Sun, Moon, Comet) from the 1F Foyer Ledger against the scrambled Roman numerals on the 2F Portrait Trio (SOL VII, LUNA III, COMET IX) — enter 7-3-9 into the 2F Brass Safe.',
+      'Order the three counted emblems from the 2F Portrait Trio by Vance’s Vault Rule (zenith sun = 7 bells, crescent tide = 3 ripples, harbinger = 9-tailed comet) — enter 7-3-9 into the 2F Brass Safe.',
   },
   {
     id: 'stage_belfry',
@@ -167,7 +167,7 @@ export const MYSTERY_HINTS: MysteryHintTier[] = [
     requiresFlag: 'belfry_hatch_open',
     conditionFlag: 'lift_powered',
     subtle:
-      'The observatory dome hydraulics draw pressure from the cellar steam main. Search the courtyard fountain for a way down into the B1 cistern.',
+      'The observatory dome hydraulics draw pressure from the cellar steam main. Search near the courtyard fountain for a way down into the B1 cistern.',
     direct:
       'Drop through the Storm Drain Grate beside the 1F Courtyard Fountain into B1, then open the Brass Steam Valve in the east Boiler Room to pressurize the Freight Lift and Roof Telescope hydraulics.',
   },
@@ -176,9 +176,9 @@ export const MYSTERY_HINTS: MysteryHintTier[] = [
     requiresFlag: 'belfry_hatch_open',
     conditionFlag: 'astrolabe_unlocked',
     subtle:
-      'The Great Meridian Telescope locks onto the grave of the S.S. Albatross. Cross-reference the B1 Sea-Cave Tide-Sluice Plate with the 2F Cartographer’s Globe.',
+      'The Great Meridian Telescope locks onto the wreck of the S.S. Albatross. Cross-reference the B1 Tide-Sluice Plate with the 2F Cartographer’s Globe.',
     direct:
-      'The B1 Tide-Sluice Plate names Sector IV, and the 2F Cartographer’s Globe maps Sector IV to 240°. Climb through the 3F Skylight Hatch to the Roof and align the Great Meridian Telescope to 240°.',
+      'Six equal sectors span 360° (60° each), so four sectors clockwise from North — thirty degrees south of due West (270°) — equals 240°. Climb through the 3F Skylight Hatch and align the Roof telescope to 240°.',
   },
   {
     id: 'stage_astrolabe',

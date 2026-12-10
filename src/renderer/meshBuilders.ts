@@ -1505,8 +1505,16 @@ function buildPortal(p: PortalDef, pos: Vec2, target: FloorId, floor: FloorDef, 
   const code = ctx.floorCodes[target] ?? `${target}F`;
   const labelText = p.isEscape ? '✦ ESCAPE' : target === floor.id ? code : `${up ? '▲' : '▼'} ${code}`;
   const unlockedLabelTex = lib.own(makeLabelTexture(labelText, { color: colorHex, glow: colorHex, font: '700 52px Cinzel, Georgia, serif', width: 384, height: 96 }));
-  const lockedLabelTex = p.isEscape && (p.id === 'escape_gate' || floor.id === 1)
-    ? lib.own(makeLabelTexture('OUTER GATE', { color: '#c4a46a', glow: '#6a5228', font: '600 44px Cinzel, Georgia, serif', width: 384, height: 96 }))
+  const lockedLabelTex = p.isEscape
+    ? lib.own(
+        makeLabelTexture(p.id === 'escape_skiff' || floor.id === 0 ? 'MOORED SKIFF' : 'OUTER GATE', {
+          color: '#c4a46a',
+          glow: '#6a5228',
+          font: '600 42px Cinzel, Georgia, serif',
+          width: 384,
+          height: 96,
+        }),
+      )
     : undefined;
   const labelMat = lib.own(new THREE.SpriteMaterial({ map: lockedLabelTex ?? unlockedLabelTex, transparent: true, depthWrite: false, depthTest: false }));
   const label = new THREE.Sprite(labelMat);
@@ -1851,6 +1859,7 @@ export interface FloorAnimContext {
   clues: ReadonlySet<string>;
   inventory: ReadonlySet<string>;
   cameraAzimuth: number;
+  isTitle?: boolean;
 }
 
 export function isInteractableSpent(it: InteractableDef, ctx: Pick<FloorAnimContext, 'flags' | 'used' | 'clues' | 'inventory'>): boolean {
@@ -1902,19 +1911,20 @@ export function animateFloor(fv: FloorVisual, ctx: FloorAnimContext): void {
       pv.labelMat.map = desiredTex;
       pv.labelMat.needsUpdate = true;
     }
+    pv.label.visible = !ctx.isTitle;
     pv.labelMat.opacity = subduedGate ? 0.72 : 1.0;
     const pulse = 0.5 + 0.5 * Math.sin(t * 2.4 + pv.phase);
-    pv.padlock.visible = locked && !subduedGate;
+    pv.padlock.visible = !ctx.isTitle && locked && !subduedGate;
     pv.padlock.rotation.y = billboardYaw;
     pv.padlock.position.y = 1.55 + Math.sin(t * 1.6 + pv.phase) * 0.05;
     const beamColor = subduedGate ? mutedBrass : locked ? _amber : pv.baseColor;
     (pv.beamMat.uniforms.uColor.value as THREE.Color).copy(beamColor).multiplyScalar(locked ? 0.7 : 1);
-    pv.beamMat.uniforms.uOpacity.value = subduedGate ? 0.08 : locked ? 0.18 : 0.34 + pulse * 0.16;
+    pv.beamMat.uniforms.uOpacity.value = ctx.isTitle ? 0.1 : subduedGate ? 0.08 : locked ? 0.18 : 0.34 + pulse * 0.16;
     pv.beamMat.uniforms.uTime.value = t;
     pv.haloMat.color.copy(subduedGate ? mutedBrass : locked ? _amber : pv.def.isEscape ? pv.baseColor : _emerald);
     pv.haloMat.opacity = subduedGate ? 0.28 + pulse * 0.08 : locked ? 0.45 + pulse * 0.2 : 0.65 + pulse * 0.35;
     pv.halo.scale.setScalar(1.9 + pulse * 0.25);
-    pv.chevron.visible = !subduedGate;
+    pv.chevron.visible = !ctx.isTitle && !subduedGate;
     pv.chevron.rotation.y = billboardYaw;
     pv.chevron.position.y = Math.sin(t * 2.0 + pv.phase) * 0.12;
     pv.chevronMat.emissive.copy(locked ? _amber : pv.baseColor);
@@ -2372,20 +2382,33 @@ export function buildEnemyRig(archetype: EnemyArchetype, lib: MaterialLibrary): 
     case 'clockwork_hound': {
       const brass = cm.brass;
       const copper = cm.copper;
+      const iceRim = lib.std('houndIceRim', {
+        color: '#b8f3ff',
+        emissive: '#6ad8f0',
+        emissiveIntensity: 1.5,
+        metalness: 0.75,
+        roughness: 0.22,
+      });
       mesh(lib.geo('houndBody', () => new THREE.CapsuleGeometry(0.2, 0.55, 6, 12).rotateX(Math.PI / 2)), brass, body, 0, 0.62, 0);
-      for (const t of [-0.22, 0, 0.22]) mesh(lib.geo('houndBand', () => new THREE.TorusGeometry(0.205, 0.022, 6, 20)), copper, body, 0, 0.62, t);
+      for (const t of [-0.22, 0, 0.22]) mesh(lib.geo('houndBand', () => new THREE.TorusGeometry(0.205, 0.022, 6, 20)), t === 0 ? iceRim : copper, body, 0, 0.62, t);
+      // Cool ice-cyan metallic spine rim & flank accent strips for high contrast on warm B1 boiler grates
+      mesh(box, iceRim, body, 0, 0.825, 0, 0.055, 0.032, 0.58);
       for (let k = 0; k < 8; k++) mesh(sphere, cm.ironDark, body, Math.cos((k / 8) * Math.PI) * 0.2 * (k % 2 ? 1 : -1), 0.7, -0.3 + k * 0.08, 0.018, 0.018, 0.018);
       // Head + snout
       const head = new THREE.Group();
       head.position.set(0, 0.8, 0.45);
       body.add(head);
       mesh(box, brass, head, 0, 0, 0, 0.26, 0.22, 0.26);
+      mesh(box, iceRim, head, 0, 0.115, 0, 0.275, 0.024, 0.275);
       mesh(box, copper, head, 0, -0.04, 0.17, 0.16, 0.12, 0.16);
       mesh(lib.geo('cone6', () => new THREE.ConeGeometry(1, 1, 6)), copper, head, -0.09, 0.16, -0.04, 0.05, 0.14, 0.05);
       mesh(lib.geo('cone6', () => new THREE.ConeGeometry(1, 1, 6)), copper, head, 0.09, 0.16, -0.04, 0.05, 0.14, 0.05);
       const eyeMat = lib.own(new THREE.MeshStandardMaterial({ color: '#ff4a4a', emissive: '#ff2020', emissiveIntensity: 3.2 }));
-      mesh(sphere, eyeMat, head, -0.07, 0.04, 0.135, 0.035, 0.035, 0.035);
-      mesh(sphere, eyeMat, head, 0.07, 0.04, 0.135, 0.035, 0.035, 0.035);
+      const opticRingGeo = lib.geo('houndOpticRing', () => new THREE.TorusGeometry(0.052, 0.013, 8, 18));
+      for (const sx of [-0.07, 0.07]) {
+        mesh(sphere, eyeMat, head, sx, 0.04, 0.135, 0.035, 0.035, 0.035);
+        mesh(opticRingGeo, iceRim, head, sx, 0.04, 0.138);
+      }
       rig.glowMat = eyeMat;
       // Articulated legs
       const upper = lib.geo('limbCyl', () => new THREE.CylinderGeometry(1, 0.85, 1, 8));
