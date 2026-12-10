@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import { ChevronDown, ChevronUp, Compass, KeyRound, Lock, LockOpen, ScrollText, Telescope, TriangleAlert, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Compass, KeyRound, LockOpen, ScrollText, Telescope, TriangleAlert, X } from 'lucide-react';
 import type { ClueDef, GameState } from '../types/game';
 import { allClues, getClue } from './HUD';
 
@@ -14,7 +14,7 @@ interface PuzzleProps {
 
 const CRYPTEX_CLUES = ['foyer_ledger', 'portrait_trio'];
 const TELESCOPE_CLUES = ['sluice_plate', 'cartographer_globe'];
-const ROMAN = ['N', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'];
+const ROMAN = ['—', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'];
 
 function useReferenceClues(state: GameState, ids: string[]) {
   return useMemo(() => {
@@ -38,20 +38,31 @@ function ReferenceDrawer({ state, ids, title }: { state: GameState; ids: string[
   const [collapsed, setCollapsed] = useState(true);
   return (
     <aside className={`ref-drawer${collapsed ? ' collapsed' : ''}`} data-testid="ref-drawer">
-      <button className="ref-drawer-toggle btn-ghost" onClick={() => setCollapsed((c) => !c)}>
-        <ScrollText size={13} /> {collapsed ? 'Show' : 'Hide'} notebook references ({found.length})
+      <button
+        className="ref-drawer-toggle btn-ghost"
+        onClick={() => setCollapsed((c) => !c)}
+        aria-expanded={!collapsed}
+        data-testid="ref-drawer-toggle"
+      >
+        <span className="ref-toggle-left">
+          <ScrollText size={13} />
+          {collapsed ? `Consult Field Notes (${found.length})` : `Hide Field Notes (${found.length})`}
+        </span>
+        {collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
       </button>
       <div className="ref-drawer-content">
         <div className="eyebrow">
           <ScrollText size={11} style={{ verticalAlign: '-1px', marginRight: 6 }} />
           {title}
         </div>
-        {found.map((c) => (
-          <div className="ref-clue" key={c.id}>
-            <div className="ref-clue-title">{c.title}</div>
-            <div className="ref-clue-text">“{c.excerpt}”</div>
-          </div>
-        ))}
+        <div className="ref-clue-list">
+          {found.map((c) => (
+            <div className="ref-clue" key={c.id}>
+              <div className="ref-clue-title">{c.title}</div>
+              <div className="ref-clue-text">“{c.excerpt}”</div>
+            </div>
+          ))}
+        </div>
         {missing > 0 && (
           <div className="ref-missing">
             {missing === 1 ? 'One relevant record is' : `${missing} relevant records are`} not yet in your notebook. Somewhere in
@@ -96,7 +107,7 @@ function useSubmitFlow(onSubmit: SubmitFn, onClose: () => void, state: GameState
 /* ================================================================== */
 
 export function CryptexModal({ state, onSubmit, onClose }: PuzzleProps) {
-  const [digits, setDigits] = useState([0, 0, 0]);
+  const [digits, setDigits] = useState([1, 1, 1]);
   const [dirs, setDirs] = useState<[number, number, number]>([0, 0, 0]);
   const [rollKeys, setRollKeys] = useState([0, 0, 0]);
   const [sel, setSel] = useState(0);
@@ -277,13 +288,6 @@ export function CryptexModal({ state, onSubmit, onClose }: PuzzleProps) {
 /* ================================================================== */
 
 const POINTS_16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
-const SECTORS = [
-  { deg: 60, label: 'I' },
-  { deg: 120, label: 'II' },
-  { deg: 180, label: 'III' },
-  { deg: 240, label: 'IV' },
-  { deg: 300, label: 'V' },
-];
 
 function polar(cx: number, cy: number, r: number, deg: number) {
   const a = (deg * Math.PI) / 180;
@@ -299,8 +303,6 @@ export function TelescopeModal({ state, onSubmit, onClose }: PuzzleProps) {
   const { feedback, setFeedback, shakeKey, solved, submit } = useSubmitFlow(onSubmit, onClose, state);
   const svgRef = useRef<SVGSVGElement>(null);
   const dragging = useRef<number | null>(null);
-
-  const sectorsKnown = state.player.discoveredClues.includes('cartographer_globe') || !allClues().some((c) => c.id === 'cartographer_globe');
 
   const degRef = useRef(0);
   const setAngle = useCallback(
@@ -476,30 +478,6 @@ export function TelescopeModal({ state, onSubmit, onClose }: PuzzleProps) {
                       </text>
                     );
                   })}
-                  {sectorsKnown &&
-                    SECTORS.map((s) => {
-                      const p = polar(C, C, 204, s.deg);
-                      const inner = polar(C, C, 160, s.deg);
-                      const outer = polar(C, C, 190, s.deg);
-                      return (
-                        <g key={s.label}>
-                          <line x1={inner.x} y1={inner.y} x2={outer.x} y2={outer.y} stroke="#48d6e8" strokeWidth={1.5} strokeDasharray="3 3" />
-                          <circle cx={p.x} cy={p.y} r={11} fill="#0b1220" stroke="#48d6e8" strokeWidth={1.2} />
-                          <text
-                            x={p.x}
-                            y={p.y}
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            fontFamily="Cinzel, serif"
-                            fontWeight={700}
-                            fontSize={9}
-                            fill="#48d6e8"
-                          >
-                            {s.label}
-                          </text>
-                        </g>
-                      );
-                    })}
                   {/* Telescope needle */}
                   <g style={{ transform: `rotate(${visualDeg}deg)`, transformOrigin: '200px 200px', transition: 'transform 180ms cubic-bezier(0.22,1,0.36,1)' }}>
                     <polygon points={`${C - 7},${C} ${C},${C - 176} ${C + 7},${C}`} fill={solved ? '#5fd39a' : '#f0cf86'} stroke="#2a1d08" strokeWidth={1} />
@@ -536,10 +514,7 @@ export function TelescopeModal({ state, onSubmit, onClose }: PuzzleProps) {
               <div className={`puzzle-feedback ${feedback.tone}`} data-testid="puzzle-feedback" role="status">
                 {feedback.tone === 'error' && <TriangleAlert size={14} />}
                 {feedback.tone === 'success' && <LockOpen size={14} />}
-                {feedback.text ||
-                  (sectorsKnown
-                    ? 'Drag the needle or use ← → (Shift for 15°).'
-                    : 'The sector engravings are worn smooth. Perhaps a cartographer recorded them.')}
+                {feedback.text || 'Drag the brass needle or use ← → (Shift for 15°).'}
               </div>
 
               <button className="btn-brass" onClick={doSubmit} disabled={solved} data-testid="telescope-submit">
@@ -557,11 +532,6 @@ export function TelescopeModal({ state, onSubmit, onClose }: PuzzleProps) {
                 <span>
                   <kbd>Esc</kbd> step away
                 </span>
-                {!sectorsKnown && (
-                  <span>
-                    <Lock size={11} /> sectors unknown
-                  </span>
-                )}
               </div>
             </div>
             <ReferenceDrawer state={state} ids={TELESCOPE_CLUES} title="Star-chart references" />

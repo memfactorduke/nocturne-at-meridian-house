@@ -30,7 +30,6 @@ import {
 import type {
   ClueDef,
   CommsChannel,
-  EnemyState,
   FloorDef,
   FloorId,
   GameState,
@@ -38,7 +37,7 @@ import type {
   ToastMessage,
 } from '../types/game';
 import { CLUES, FLOORS, ITEMS } from '../engine/worldData';
-import { ENEMY_SPECS, FLOOR_IDS } from '../engine/constants';
+import { FLOOR_IDS } from '../engine/constants';
 
 /* ------------------------------------------------------------------ */
 /* Shared lookup helpers (tolerant of array- or record-shaped data)    */
@@ -90,21 +89,54 @@ export function prettyKey(key: string | undefined): string {
   return k.charAt(0).toUpperCase() + k.slice(1);
 }
 
-const CHANNEL_LABEL: Record<CommsChannel, string> = {
-  voice: 'WHISTLE ALERT',
-  radio: 'RADIO ALERT',
-  acoustic_link: 'HARMONIC CHIME',
-  command: 'COMMAND WHISTLE',
+const CHANNEL_SHORT: Record<CommsChannel, string> = {
+  voice: 'WHISTLE',
+  radio: 'RADIO',
+  acoustic_link: 'HOUND LINK',
+  command: 'FLANK ORDER',
 };
 
 const STIMULUS_LABEL: Record<string, string> = {
-  vision: 'A SHAPE IN THE DARK',
+  vision: 'MOVEMENT',
   footstep: 'FOOTSTEPS',
-  creak: 'CREAKING BOARDS',
-  mechanical: 'MACHINERY NOISE',
-  coin: 'A COIN',
-  comms: 'A RELAYED ALERT',
+  creak: 'CREAK',
+  mechanical: 'NOISE',
+  coin: 'COIN',
+  comms: 'ALERT',
 };
+
+function shortGuardName(name: string): string {
+  const hound = name.match(/clockwork\s+hound\s+(.+)/i);
+  if (hound) return `HOUND ${hound[1].toUpperCase()}`;
+  const stripped = name
+    .replace(/^(harbor\s+)?watchman\s+/i, '')
+    .replace(/^signal\s+officer\s+/i, '')
+    .replace(/^master\s+sentinel\s+/i, '')
+    .replace(/^(captain|commander|sgt\.?|officer)\s+/i, '')
+    .trim();
+  return (stripped || name).toUpperCase();
+}
+
+function adaptTouchCopy(text: string): string {
+  return text
+    .replace(/\bpress\s+\[Tab\]/gi, 'tap the Notebook icon')
+    .replace(/\[Tab\]/gi, 'the Notebook icon')
+    .replace(/\bpress\s+\[F\]/gi, 'tap PEEK')
+    .replace(/\[F\]/gi, 'PEEK')
+    .replace(/\bpress\s+\[Space\]/gi, 'tap ACT')
+    .replace(/\[Space\]/gi, 'ACT')
+    .replace(/\bpress\s+\[X\]/gi, 'tap X-RAY')
+    .replace(/\[X\]/gi, 'X-RAY')
+    .replace(/\bpress\s+\[C\]/gi, 'tap COIN')
+    .replace(/\[C\]/gi, 'COIN');
+}
+
+function hasActiveAlert(state: GameState): boolean {
+  if (state.commsPulses.some((p) => !p.delivered && !p.cancelled)) return true;
+  return state.enemies.some(
+    (e) => e.alertStage === 'alarmed' || e.alertStage === 'caught' || e.alertStage === 'curious',
+  );
+}
 
 export function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() =>
@@ -156,6 +188,7 @@ interface HUDProps {
 
 export function HUD({ state, actions }: HUDProps) {
   const narrow = useMediaQuery('(max-width: 1000px)');
+  const touchMode = useMediaQuery('(pointer: coarse), (max-width: 760px)');
   const headerRef = useRef<HTMLDivElement>(null);
   const hudRef = useRef<HTMLDivElement>(null);
 
@@ -173,7 +206,8 @@ export function HUD({ state, actions }: HUDProps) {
 
   const { player } = state;
   const peeking = player.peekingPortalId !== null && player.peekTargetFloor !== null;
-  const toasts = <ToastStack toasts={state.toasts} />;
+  const showTutorial = Boolean(state.tutorialText) && !peeking && !player.aetherActive && !hasActiveAlert(state);
+  const toasts = <ToastStack toasts={state.toasts} touchMode={touchMode} />;
 
   return (
     <div ref={hudRef} className={`hud${narrow ? ' narrow' : ''}`} data-testid="hud">
@@ -195,7 +229,7 @@ export function HUD({ state, actions }: HUDProps) {
           </div>
         )}
         <AlertBanner state={state} />
-        {state.tutorialText && !peeking && <div className="tutorial-line">{state.tutorialText}</div>}
+        {showTutorial && <div className="tutorial-line tutorial-strip">{state.tutorialText}</div>}
         {narrow && toasts}
       </div>
 
@@ -203,7 +237,7 @@ export function HUD({ state, actions }: HUDProps) {
 
       <div className="hud-bottom">
         {peeking ? (
-          <PeekCard state={state} actions={actions} />
+          <PeekCard state={state} actions={actions} touchMode={touchMode} />
         ) : (
           state.activePrompt && <ContextCard state={state} actions={actions} />
         )}
@@ -313,11 +347,12 @@ function TelemetryPill({ state }: { state: GameState }) {
 /* ------------------------------------------------------------------ */
 
 const CARDINALS = ['N', 'E', 'S', 'W'];
+const VIEW_HEADINGS = ['NW', 'NE', 'SE', 'SW'];
 
 function TopRightBar({ state, actions }: HUDProps) {
   const q = state.cameraQuarterTurn;
-  // Accumulate rotation so the dial always turns the short way.
-  const [dialDeg, setDialDeg] = useState(-q * 90);
+  // +45° aligns N accurately with world North (-Z) at the isometric π/4 camera azimuth.
+  const [dialDeg, setDialDeg] = useState(45 - q * 90);
   const lastQ = useRef(q);
   useEffect(() => {
     if (lastQ.current === q) return;
@@ -336,17 +371,16 @@ function TopRightBar({ state, actions }: HUDProps) {
         <button className="icon-btn" onClick={() => actions.rotateCamera(-1)} title="Rotate camera 90° (Q)" aria-label="Rotate camera left">
           <RotateCcw size={15} />
         </button>
-        <div className="compass-dial" title={`Facing ${CARDINALS[q]}`}>
+        <div className="compass-dial" title={`View looking ${VIEW_HEADINGS[q]}`}>
           <div className="compass-ring" style={{ transform: `rotate(${dialDeg}deg)` }}>
             {CARDINALS.map((c, i) => {
               const a = (i * Math.PI) / 2;
-              const r = 13;
               return (
                 <span
                   key={c}
                   className={c === 'N' ? 'n' : ''}
                   style={{
-                    transform: `translate(${Math.sin(a) * r}px, ${-Math.cos(a) * r}px) translate(-50%, -50%) rotate(${-dialDeg}deg)`,
+                    transform: `translate(calc(${Math.sin(a).toFixed(4)} * var(--compass-r, 13px)), calc(${(-Math.cos(a)).toFixed(4)} * var(--compass-r, 13px))) translate(-50%, -50%) rotate(${-dialDeg}deg)`,
                   }}
                 >
                   {c}
@@ -397,11 +431,6 @@ function TopRightBar({ state, actions }: HUDProps) {
 /* Alert / coordination banner                                         */
 /* ------------------------------------------------------------------ */
 
-function enemyLabel(e: EnemyState | undefined, fallback: string): string {
-  if (!e) return fallback.toUpperCase();
-  return (ENEMY_SPECS[e.archetype]?.displayName ?? e.name).toUpperCase();
-}
-
 interface AlertChip {
   tone: 'alarm' | 'comms' | 'curious';
   text: string;
@@ -411,16 +440,15 @@ interface AlertChip {
 
 function AlertBanner({ state }: { state: GameState }) {
   const enemies = state.enemies;
-  const byId = (id: string) => enemies.find((e) => e.id === id);
   const chips: AlertChip[] = [];
 
   const alarmed = enemies.filter((e) => e.alertStage === 'alarmed' || e.alertStage === 'caught');
   if (alarmed.length > 0) {
     const e = alarmed.find((a) => a.floor === state.player.floor) ?? alarmed[0];
-    const where = e.floor === state.player.floor ? 'ON YOUR FLOOR' : `ON ${floorCode(e.floor)}`;
+    const where = e.floor === state.player.floor ? 'YOUR FLOOR' : floorCode(e.floor);
     chips.push({
       tone: 'alarm',
-      text: `${enemyLabel(e, e.name)} ALARMED — HUNTING ${where}${alarmed.length > 1 ? ` · ${alarmed.length} UNITS` : ''}`,
+      text: `${shortGuardName(e.name)} ALARMED · ${where}${alarmed.length > 1 ? ` (+${alarmed.length - 1})` : ''}`,
       progress: Math.min(1, e.suspicion / 100),
       icon: <ShieldAlert size={14} />,
     });
@@ -429,12 +457,11 @@ function AlertBanner({ state }: { state: GameState }) {
   const pulses = state.commsPulses.filter((p) => !p.delivered && !p.cancelled);
   if (pulses.length > 0) {
     const p = [...pulses].sort((a, b) => b.elapsed / b.duration - a.elapsed / a.duration)[0];
-    const sender = enemyLabel(byId(p.fromEnemyId), p.fromName);
-    const dest = p.toFloor !== p.fromFloor ? `FLOOR ${floorCode(p.toFloor)}` : p.toName.toUpperCase();
-    const verb = p.channel === 'radio' ? 'RELAYING' : p.channel === 'command' ? 'ORDERING FLANK VIA' : 'SIGNALLING';
+    const targetName = shortGuardName(p.toName);
+    const dest = p.toFloor !== p.fromFloor ? `${floorCode(p.toFloor)} ${targetName}` : targetName;
     chips.push({
       tone: 'comms',
-      text: `${sender} ${verb} ${CHANNEL_LABEL[p.channel]} → ${dest}${pulses.length > 1 ? ` (+${pulses.length - 1})` : ''}`,
+      text: `${CHANNEL_SHORT[p.channel]} → ${dest}${pulses.length > 1 ? ` (+${pulses.length - 1})` : ''}`,
       progress: Math.min(1, p.elapsed / Math.max(0.01, p.duration)),
       icon: <Radio size={14} />,
     });
@@ -444,11 +471,11 @@ function AlertBanner({ state }: { state: GameState }) {
     const curious = enemies.filter((e) => e.alertStage === 'curious');
     if (curious.length > 0) {
       const e = curious.find((c) => c.floor === state.player.floor) ?? curious[0];
-      const what = e.lastStimulus ? STIMULUS_LABEL[e.lastStimulus] ?? 'A DISTURBANCE' : 'A DISTURBANCE';
-      const verb = e.behavior === 'investigate' ? 'INVESTIGATING' : 'NOTICED';
+      const what = e.lastStimulus ? STIMULUS_LABEL[e.lastStimulus] ?? 'NOISE' : 'NOISE';
+      const verb = e.behavior === 'investigate' ? 'CHECKING' : 'ALERTED';
       chips.push({
         tone: 'curious',
-        text: `${enemyLabel(e, e.name)} ${verb} ${what}${e.floor !== state.player.floor ? ` (${floorCode(e.floor)})` : ''}`,
+        text: `${shortGuardName(e.name)} ${verb} · ${what}${e.floor !== state.player.floor ? ` (${floorCode(e.floor)})` : ''}`,
         progress: Math.min(1, e.suspicion / 100),
         icon: <Eye size={14} />,
       });
@@ -485,7 +512,7 @@ const TOAST_ICON: Record<ToastMessage['tone'], ReactNode> = {
   sabotage: <Zap size={15} />,
 };
 
-function ToastStack({ toasts }: { toasts: ToastMessage[] }) {
+function ToastStack({ toasts, touchMode }: { toasts: ToastMessage[]; touchMode: boolean }) {
   // Track each toast's initial ttl so the timer bar is accurate.
   const maxTtl = useRef(new Map<string, number>());
   const visible = toasts.slice(-4);
@@ -504,12 +531,13 @@ function ToastStack({ toasts }: { toasts: ToastMessage[] }) {
       {[...visible].reverse().map((t) => {
         const max = maxTtl.current.get(t.id) ?? t.ttl;
         const frac = max > 0 ? Math.max(0, Math.min(1, t.ttl / max)) : 0;
+        const body = t.body && touchMode ? adaptTouchCopy(t.body) : t.body;
         return (
           <div key={t.id} className={`deco-panel toast tone-${t.tone}${t.ttl < 0.4 ? ' leaving' : ''}`}>
             <div className="toast-icon">{TOAST_ICON[t.tone] ?? <Sparkles size={15} />}</div>
             <div>
               <div className="toast-title">{t.title}</div>
-              {t.body && <div className="toast-body">{t.body}</div>}
+              {body && <div className="toast-body">{body}</div>}
             </div>
             <div className="toast-bar" style={{ width: `${frac * 100}%` }} />
           </div>
@@ -565,14 +593,16 @@ function ContextCard({ state, actions }: HUDProps) {
   );
 }
 
-function PeekCard({ state, actions }: HUDProps) {
+function PeekCard({ state, actions, touchMode }: HUDProps & { touchMode: boolean }) {
   const target = state.player.peekTargetFloor as FloorId;
   const locked = !!state.activePrompt?.locked;
   return (
     <div className="deco-panel peek-card" data-testid="peek-card">
       <div className="peek-title">
         <Binoculars size={14} />
-        PEEKING FLOOR {floorCode(target)} — MOVE OR PRESS [F] TO RETURN
+        {touchMode
+          ? `PEEKING FLOOR ${floorCode(target)} — MOVE OR TAP RETURN`
+          : `PEEKING FLOOR ${floorCode(target)} — MOVE OR PRESS [F] TO RETURN`}
       </div>
       <div className="peek-floor-name">{floorName(target)}</div>
       {locked && state.activePrompt?.lockedReason && (
@@ -742,29 +772,80 @@ function TouchPad({ onChange }: { onChange: (d: TouchDir) => void }) {
 }
 
 function TouchActions({ state, actions }: HUDProps) {
+  const { player } = state;
   const prompt = state.activePrompt;
-  const peeking = !!state.player.peekingPortalId;
+  const peeking = !!player.peekingPortalId;
   const canPeek = peeking || !!prompt?.secondaryAction;
+  const charge = Math.max(0, Math.min(1, player.aetherCharge));
+  const overloaded = !player.aetherActive && player.aetherLockout > 0;
+  const r = 23;
+  const circumference = 2 * Math.PI * r;
+  const dashOffset = circumference * (1 - charge);
+
   return (
-    <div className="touch-actions">
+    <div className="touch-actions" data-testid="touch-actions">
       <button
-        className={`touch-btn${state.player.aetherActive ? ' aether-on' : ''}`}
+        className={`touch-btn touch-aether${player.aetherActive ? ' aether-on' : ''}${overloaded ? ' overloaded' : ''}`}
         onClick={actions.toggleAether}
-        aria-label="Aether Lens"
+        aria-label={`Aether Lens ${Math.round(charge * 100)}%`}
+        data-testid="touch-aether-btn"
       >
-        <ScanEye size={18} />
-        X-RAY
+        <svg className="touch-ring" viewBox="0 0 52 52" aria-hidden="true">
+          <circle className="touch-ring-track" cx="26" cy="26" r={r} />
+          <circle
+            className="touch-ring-fill"
+            cx="26"
+            cy="26"
+            r={r}
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
+          />
+        </svg>
+        <ScanEye size={16} />
+        <span>X-RAY</span>
       </button>
-      <button className="touch-btn" onClick={actions.togglePeek} disabled={!canPeek} style={{ opacity: canPeek ? 1 : 0.4 }} aria-label="Peek">
-        <Binoculars size={18} />
-        {peeking ? 'BACK' : 'PEEK'}
+
+      <button
+        className="touch-btn"
+        onClick={actions.togglePeek}
+        disabled={!canPeek}
+        style={{ opacity: canPeek ? 1 : 0.4 }}
+        aria-label="Peek"
+        data-testid="touch-peek-btn"
+      >
+        <Binoculars size={16} />
+        <span>{peeking ? 'BACK' : 'PEEK'}</span>
       </button>
-      <button className="touch-btn" onClick={actions.tossCoin} aria-label="Toss coin">
-        <Coins size={18} />×{state.player.coins}
+
+      <button
+        className={`touch-btn touch-crouch${player.crouching ? ' crouch-on' : ''}`}
+        onClick={actions.toggleCrouch}
+        aria-label={player.crouching ? 'Stand up' : 'Crouch'}
+        data-testid="touch-crouch-btn"
+      >
+        <Footprints size={16} />
+        <span>{player.crouching ? 'CREEP' : 'CROUCH'}</span>
       </button>
-      <button className="touch-btn primary" onClick={actions.interact} disabled={!prompt && !peeking} aria-label="Interact">
-        <Hand size={18} />
-        {peeking ? 'GO' : 'ACT'}
+
+      <button
+        className={`touch-btn${player.coins <= 0 ? ' empty' : ''}`}
+        onClick={actions.tossCoin}
+        aria-label={`Toss coin (${player.coins} left)`}
+        data-testid="touch-coin-btn"
+      >
+        <Coins size={16} />
+        <span>×{player.coins}</span>
+      </button>
+
+      <button
+        className="touch-btn primary touch-act"
+        onClick={actions.interact}
+        disabled={!prompt && !peeking}
+        aria-label="Interact"
+        data-testid="touch-act-btn"
+      >
+        <Hand size={17} />
+        <span>{peeking ? 'GO' : 'ACT'}</span>
       </button>
     </div>
   );

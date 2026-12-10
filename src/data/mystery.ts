@@ -10,7 +10,7 @@ export const CLUES: ClueDef[] = [
     excerpt:
       'THE MERIDIAN DOES NOT KEEP TIME. FIND WHAT VANCE HID BEFORE THE BELL STRIKES ONE. — A.',
     deductionNote:
-      'Arthur Vance, chief horologist of Meridian House, vanished before midnight. Search all five architectural levels to uncover what he concealed.',
+      'Arthur Vance, chief horologist of Meridian House, vanished before midnight. Search the estate to uncover what he concealed.',
   },
   {
     id: 'fountain_plaque',
@@ -21,7 +21,7 @@ export const CLUES: ClueDef[] = [
     excerpt:
       'Below the dry rose lies the tide-man’s door; iron teeth guard the sea-cave floor.',
     deductionNote:
-      'A Storm Drain Grate lies directly south of the courtyard fountain — an unguarded vertical entry into the B1 Sea-Cave Cistern below.',
+      'Speaks of a dry rose and an iron-toothed passage descending to a subterranean sea-cave.',
   },
   {
     id: 'foyer_ledger',
@@ -32,7 +32,7 @@ export const CLUES: ClueDef[] = [
     excerpt:
       'Vance’s Vault Rule: First dial is the Sun’s hour, second is the Moon’s phase, third is the Comet’s tail — read from the Gallery Trio.',
     deductionNote:
-      'Gives the dial ordering for the 2F Curator’s Brass Safe — find the Celestial Portrait Trio in the Velvet Gallery to supply the three numerals.',
+      'Establishes the three-dial vault sequence: Sun, then Moon, then Comet.',
   },
   {
     id: 'guardhouse_memo',
@@ -41,9 +41,9 @@ export const CLUES: ClueDef[] = [
     floor: 1,
     category: 'dossier',
     excerpt:
-      'Signal Officers remain linked across adjacent floors through the 3F Belfry Telegraph Relay. Should the west-wall relay breaker trip, cross-floor radio dies immediately. Watchmen carry only whistles.',
+      'Signal Officers remain linked across adjacent floors through the Belfry Telegraph Relay. Should the west-wall relay breaker trip, cross-floor radio dies immediately. Watchmen carry only whistles.',
     deductionNote:
-      'Throwing the Telegraph Relay Breaker on 3F severs cross-floor Signal Officer radio alerts. Watchmen can only alert nearby guards on the same floor.',
+      'Signal Officers relay alerts across floors via the telegraph hub; Watchmen can only shout or whistle to nearby guards.',
   },
   {
     id: 'caretaker_log',
@@ -52,9 +52,9 @@ export const CLUES: ClueDef[] = [
     floor: 0,
     category: 'ledger',
     excerpt:
-      'Freight lift pressure bled off for the night. Opening the B1 Brass Steam Valve restores lift service across B1–3F, though the steam burst wakes the brass hounds. Spare Conservatory key hangs by the east sluice.',
+      'Main steam pressure bled off for the night — both the freight lift and the roof dome shutter hydraulics run off the east steam valve. Mind the hiss; it wakes the brass hounds. Spare service key hangs by the east sluice.',
     deductionNote:
-      'Cranking the B1 Steam Valve powers the Brass Freight Lift across four floors (expect noise). The Brass Service Key unlocks the 1F Conservatory Dumbwaiter bypass.',
+      'Pressurizing the boiler steam line restores both the freight lift and the observatory dome hydraulics, though the valve echoes loudly.',
   },
   {
     id: 'sluice_plate',
@@ -65,7 +65,7 @@ export const CLUES: ClueDef[] = [
     excerpt:
       'S.S. Albatross lost at bearing WEST-SOUTHWEST — Sector IV of the Brass Rose.',
     deductionNote:
-      'Identifies the S.S. Albatross’s sector on the Brass Compass Rose (Sector IV). Look for a cartographer’s instrument upstairs to translate that sector into telescope degrees.',
+      'Records the wreck bearing of the S.S. Albatross as Sector IV of the Brass Rose.',
   },
   {
     id: 'portrait_trio',
@@ -74,9 +74,9 @@ export const CLUES: ClueDef[] = [
     floor: 2,
     category: 'inscription',
     excerpt:
-      'Three gilded oils hang in order: SOL VII (7) — LUNA III (3) — COMET IX (9).',
+      'Three gilded oils hang along the north gallery: LUNA III — COMET IX — SOL VII.',
     deductionNote:
-      'Associates each celestial body with a numeral. Cross-reference with Vance’s Vault Rule in the 1F Foyer Ledger to order the dials on the 2F Brass Safe.',
+      'Each gilded canvas pairs a celestial emblem with a Roman numeral — not necessarily hung in vault order.',
   },
   {
     id: 'cartographer_globe',
@@ -87,7 +87,7 @@ export const CLUES: ClueDef[] = [
     excerpt:
       'Brass Compass Rose: Sector I = 060°, Sector II = 120°, Sector III = 180°, Sector IV = 240°, Sector V = 300°.',
     deductionNote:
-      'Maps each Brass Rose sector to an observatory azimuth in degrees. Pair with a maritime bearing record elsewhere in the estate to align the Roof telescope.',
+      'Converts the five sectors of the Brass Compass Rose into compass degrees.',
   },
   {
     id: 'burned_blueprint',
@@ -96,9 +96,9 @@ export const CLUES: ClueDef[] = [
     floor: 2,
     category: 'blueprint',
     excerpt:
-      'Seat the Master Escapement Gear in the 3F Belfry Clockwork to unbolt the Skylight Hatch up to the Glass Dome Roof. Beware the midnight chime — it echoes through the belfry.',
+      'Seat the Master Escapement Gear in the Belfry Clockwork to unbolt the Skylight Hatch up to the Glass Dome Roof. Beware the midnight chime — it rings across the belfry. Margin note: dome hydraulics share the cellar steam main.',
     deductionNote:
-      'Carry the Master Escapement Gear up to the 3F Master Clockwork Mechanism to unlock the Skylight Hatch, and be ready to slip into shadow when the gong sounds.',
+      'The escapement gear drives the belfry bolt linkage to the dome hatch, while the observatory dome itself draws hydraulic pressure from the cellar steam main.',
   },
   {
     id: 'syndicate_dossier',
@@ -109,7 +109,7 @@ export const CLUES: ClueDef[] = [
     excerpt:
       'Harbor Syndicate Manifest: On November 14th, Meridian Beacon was deliberately extinguished to wreck the S.S. Albatross and claim her bullion. Vance sealed the signed proof inside the Astrolabe Core.',
     deductionNote:
-      'You hold Vance’s irrefutable evidence! Escape via the Roof Emergency Rope Chute to the 1F Courtyard Gate, or descend to B1 and cast off in the Smuggler’s Skiff.',
+      'Irrefutable proof of the Harbor Syndicate’s beacon sabotage. Escape Meridian House with the ledger.',
   },
 ];
 
@@ -125,21 +125,21 @@ export const ITEMS: Record<string, InventoryItemDef> = {
     id: 'brass_key',
     name: 'Brass Service Key',
     description:
-      'Stamped "CONSERVATORY & DUMBWAITER". Unlocks the 1F Conservatory Latch for a quiet stealth shortcut to 2F.',
+      'Stamped "CONSERVATORY & DUMBWAITER". Unlocks a quiet service bypass between the lower levels.',
     icon: 'key',
   },
   escapement_gear: {
     id: 'escapement_gear',
     name: 'Master Escapement Gear',
     description:
-      'Precision-milled bronze escapement wheel recovered from Vance’s Cryptex Safe. Fits the 3F Belfry Clockwork Mechanism.',
+      'Precision-milled bronze escapement wheel recovered from Vance’s Cryptex Safe.',
     icon: 'gear',
   },
   meridian_ledger: {
     id: 'meridian_ledger',
     name: 'Meridian Astrolabe Ledger',
     description:
-      'Waterproof oilskin ledger hidden inside the Roof Astrolabe Core, proving the Harbor Syndicate deliberately darkened the lighthouse to wreck the S.S. Albatross.',
+      'Waterproof oilskin ledger hidden inside the Astrolabe Core, proving the Harbor Syndicate deliberately darkened the lighthouse to wreck the S.S. Albatross.',
     icon: 'ledger',
   },
 };
@@ -151,16 +151,25 @@ export const MYSTERY_HINTS: MysteryHintTier[] = [
     subtle:
       'Begin with what Vance left in plain sight: inspect the Foyer Registry Ledger on 1F and search the 2F Velvet Gallery to crack the Curator’s Brass Safe.',
     direct:
-      'Read the Foyer Ledger (1F reception desk) and the Celestial Portrait Trio (2F north gallery). Enter 7-3-9 into the 2F Curator’s Brass Safe to claim the Master Escapement Gear.',
+      'Match Vance’s Vault Rule (Sun, Moon, Comet) from the 1F Foyer Ledger against the scrambled Roman numerals on the 2F Portrait Trio (SOL VII, LUNA III, COMET IX) — enter 7-3-9 into the 2F Brass Safe.',
   },
   {
     id: 'stage_belfry',
     requiresFlag: 'safe_opened',
     conditionFlag: 'belfry_hatch_open',
     subtle:
-      'With the Escapement Gear secured, climb to the 3F Clockwork Belfry. Consider silencing the Telegraph Relay before waking the giant clockwork.',
+      'With the Escapement Gear secured, ascend to the 3F Clockwork Belfry. Consider silencing the Telegraph Relay before waking the giant clockwork.',
     direct:
       'Take the 2F southwest Spiral Stairway (or powered Freight Lift) to 3F. Optionally flip the west-wall Telegraph Relay Breaker to cut cross-floor radio, then install the Escapement Gear in the central Master Clockwork to unbolt the Roof Skylight Hatch.',
+  },
+  {
+    id: 'stage_steam',
+    requiresFlag: 'belfry_hatch_open',
+    conditionFlag: 'lift_powered',
+    subtle:
+      'The observatory dome hydraulics draw pressure from the cellar steam main. Search the courtyard fountain for a way down into the B1 cistern.',
+    direct:
+      'Drop through the Storm Drain Grate beside the 1F Courtyard Fountain into B1, then open the Brass Steam Valve in the east Boiler Room to pressurize the Freight Lift and Roof Telescope hydraulics.',
   },
   {
     id: 'stage_telescope',
@@ -176,7 +185,7 @@ export const MYSTERY_HINTS: MysteryHintTier[] = [
     requiresFlag: 'astrolabe_unlocked',
     conditionFlag: 'has_ledger',
     subtle:
-      'The bronze armillary rings at the east end of the Roof Dome Walk have parted. Claim Vance’s hidden proof before the beacon sweeps past.',
+      'The bronze armillary rings at the east end of the Roof Dome Walk have parted. Claim Vance’s hidden proof between sweeps of the beacon.',
     direct:
       'Time your crossing past the sweeping lighthouse beacon to the glowing Meridian Astrolabe Core on the east catwalk and retrieve the Meridian Astrolabe Ledger.',
   },
@@ -186,6 +195,6 @@ export const MYSTERY_HINTS: MysteryHintTier[] = [
     subtle:
       'You hold the Syndicate’s signed manifest. Deploy the Roof Emergency Rope Chute for a swift descent to the Courtyard Gate, or cast off in the B1 Smuggler’s Skiff.',
     direct:
-      'Use the Emergency Rope Chute at the southwest Roof corner to drop straight into the 1F Courtyard, then exit via the Courtyard Outer Gate — or drop through the Storm Drain Grate to B1 and escape in the Smuggler’s Skiff.',
+      'Use the Emergency Rope Chute at the southwest Roof corner to drop straight into the 1F Courtyard, then exit via the Outer Courtyard Gate — or drop through the Storm Drain Grate to B1 and escape in the Smuggler’s Skiff.',
   },
 ];

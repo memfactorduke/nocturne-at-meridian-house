@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ENEMY_SPECS, FLOOR_HEIGHT } from '../engine/constants';
-import { computeVisionPolygon } from '../engine/stealthAI';
+import { computeVisionPolygon, getEffectiveVisionRange } from '../engine/stealthAI';
 import type {
   AlertStage,
   CoinToss,
@@ -169,12 +169,76 @@ function fillFan(fan: FanMesh, poly: Vec2[], y: number, range: number): void {
   fan.geo.setDrawRange(0, Math.max(0, n - 2) * 3);
 }
 
+interface ConeLine {
+  line: THREE.Line;
+  geo: THREE.BufferGeometry;
+  mat: THREE.LineBasicMaterial | THREE.LineDashedMaterial;
+  capacity: number;
+}
+
+function makeOutline(capacity: number, bag: ResourceBag, dashed = false): ConeLine {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  if (dashed) {
+    geo.setAttribute('lineDistance', new THREE.BufferAttribute(new Float32Array(capacity), 1).setUsage(THREE.DynamicDrawUsage));
+  }
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(12, 0, 9), 200);
+  const mat = dashed
+    ? new THREE.LineDashedMaterial({ color: '#ffe4b0', dashSize: 0.28, gapSize: 0.24, transparent: true, opacity: 0.24, depthWrite: false, blending: THREE.AdditiveBlending })
+    : new THREE.LineBasicMaterial({ color: '#ffd38a', transparent: true, opacity: 0.78, depthWrite: false, blending: THREE.AdditiveBlending });
+  bag.track(geo);
+  bag.track(mat);
+  const line = new THREE.Line(geo, mat);
+  line.frustumCulled = false;
+  line.renderOrder = 10;
+  return { line, geo, mat, capacity };
+}
+
+function fillClosedOutline(cl: ConeLine, poly: Vec2[], y: number): void {
+  const n = Math.min(poly.length, cl.capacity - 1);
+  if (n < 3) {
+    cl.geo.setDrawRange(0, 0);
+    return;
+  }
+  const pos = cl.geo.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < n; i++) pos.setXYZ(i, poly[i].x, y, poly[i].z);
+  pos.setXYZ(n, poly[0].x, y, poly[0].z);
+  pos.needsUpdate = true;
+  cl.geo.setDrawRange(0, n + 1);
+}
+
+function fillArcOutline(cl: ConeLine, poly: Vec2[], y: number): void {
+  // Trace only the outer arc hit_0..hit_N (poly[1..n-1])
+  const count = Math.min(Math.max(0, poly.length - 1), cl.capacity);
+  if (count < 2) {
+    cl.geo.setDrawRange(0, 0);
+    return;
+  }
+  const pos = cl.geo.getAttribute('position') as THREE.BufferAttribute;
+  const dist = cl.geo.getAttribute('lineDistance') as THREE.BufferAttribute | undefined;
+  let accum = 0;
+  for (let i = 0; i < count; i++) {
+    const p = poly[i + 1];
+    pos.setXYZ(i, p.x, y, p.z);
+    if (dist) {
+      if (i > 0) {
+        const prev = poly[i];
+        accum += Math.hypot(p.x - prev.x, p.z - prev.z);
+      }
+      dist.setX(i, accum);
+    }
+  }
+  pos.needsUpdate = true;
+  if (dist) dist.needsUpdate = true;
+  cl.geo.setDrawRange(0, count);
+}
+
 export type EnemyVisibility = 'full' | 'xray' | 'hidden';
 
 export class VisionConeSystem {
   readonly group = new THREE.Group();
   private readonly bag = new ResourceBag();
-  private readonly cones = new Map<string, { core: FanMesh; peri: FanMesh }>();
+  private readonly cones = new Map<string, { core: FanMesh; peri: FanMesh; outline: ConeLine; maxArc: ConeLine }>();
   private static readonly PERI_RAYS = 36;
   private static readonly CORE_RAYS = 18;
 
@@ -183,7 +247,14 @@ export class VisionConeSystem {
     parent.add(this.group);
   }
 
-  update(enemies: EnemyState[], visibility: (e: EnemyState) => EnemyVisibility, getFloor: (id: FloorId) => FloorDef, time: number): void {
+  update(
+    enemies: EnemyState[],
+    visibility: (e: EnemyState) => EnemyVisibility,
+    getFloor: (id: FloorId) => FloorDef,
+    playerLightLevel: number,
+    playerCrouching: boolean,
+    time: number,
+  ): void {
     const seen = new Set<string>();
     for (const e of enemies) {
       const vis = visibility(e);
@@ -192,45 +263,74 @@ export class VisionConeSystem {
         if (entry) {
           entry.core.mesh.visible = false;
           entry.peri.mesh.visible = false;
+          entry.outline.line.visible = false;
+          entry.maxArc.line.visible = false;
         }
         continue;
       }
       if (!entry) {
-        entry = { core: makeFan(VisionConeSystem.CORE_RAYS + 2, this.bag), peri: makeFan(VisionConeSystem.PERI_RAYS + 2, this.bag) };
-        this.group.add(entry.peri.mesh, entry.core.mesh);
+        entry = {
+          core: makeFan(VisionConeSystem.CORE_RAYS + 2, this.bag),
+          peri: makeFan(VisionConeSystem.PERI_RAYS + 2, this.bag),
+          outline: makeOutline(VisionConeSystem.PERI_RAYS + 3, this.bag, false),
+          maxArc: makeOutline(VisionConeSystem.PERI_RAYS + 2, this.bag, true),
+        };
+        this.group.add(entry.peri.mesh, entry.core.mesh, entry.outline.line, entry.maxArc.line);
         this.cones.set(e.id, entry);
       }
       seen.add(e.id);
       const spec = ENEMY_SPECS[e.archetype];
       const floor = getFloor(e.floor);
       const y = e.floor * FLOOR_HEIGHT;
-      const range = spec.visionRange;
-      const periPoly = computeVisionPolygon(floor, e.pos, e.facingRad, spec.peripheralHalfAngleRad, range, VisionConeSystem.PERI_RAYS);
-      const corePoly = computeVisionPolygon(floor, e.pos, e.facingRad, spec.coreHalfAngleRad, range, VisionConeSystem.CORE_RAYS);
-      fillFan(entry.peri, periPoly, y + 0.07, range);
-      fillFan(entry.core, corePoly, y + 0.078, range);
-      const colors = coneColors(e.archetype, e.alertStage);
       const xray = vis === 'xray';
+      const effectiveRange = xray ? spec.visionRange : getEffectiveVisionRange(e.archetype, playerLightLevel, playerCrouching);
+      const periPoly = computeVisionPolygon(floor, e.pos, e.facingRad, spec.peripheralHalfAngleRad, effectiveRange, VisionConeSystem.PERI_RAYS);
+      const corePoly = computeVisionPolygon(floor, e.pos, e.facingRad, spec.coreHalfAngleRad, effectiveRange, VisionConeSystem.CORE_RAYS);
+      fillFan(entry.peri, periPoly, y + 0.07, effectiveRange);
+      fillFan(entry.core, corePoly, y + 0.078, effectiveRange);
+      fillClosedOutline(entry.outline, periPoly, y + 0.088);
+
+      const colors = coneColors(e.archetype, e.alertStage);
       const stageBoost = e.alertStage === 'unaware' ? 1 : e.alertStage === 'curious' ? 1.35 : 1.7;
       const susp = THREE.MathUtils.clamp(e.suspicion / 100, 0, 1);
       for (const [fan, color, base] of [
-        [entry.peri, colors.peri, 0.15],
-        [entry.core, colors.core, 0.3],
+        [entry.peri, colors.peri, 0.16],
+        [entry.core, colors.core, 0.32],
       ] as Array<[FanMesh, string, number]>) {
         fan.mesh.visible = true;
         const u = fan.mat.uniforms;
         (u.uColor.value as THREE.Color).set(color);
-        u.uOpacity.value = base * stageBoost * (1 + susp * 0.5) * (xray ? 0.7 : 1);
+        u.uOpacity.value = base * stageBoost * (1 + susp * 0.5) * (xray ? 0.58 : 1);
         u.uTime.value = time;
         u.uPulse.value = e.alertStage === 'alarmed' || e.alertStage === 'caught' ? 1 : 0;
         fan.mat.depthTest = !xray;
         fan.mesh.renderOrder = xray ? 60 : 9;
+      }
+
+      // Crisp perimeter outline so cones read on bright cobblestone & pale rooftop stone
+      entry.outline.line.visible = true;
+      entry.outline.mat.color.set(colors.core);
+      entry.outline.mat.opacity = (xray ? 0.42 : 0.78) * Math.min(1.25, stageBoost);
+      entry.outline.mat.depthTest = !xray;
+      entry.outline.line.renderOrder = xray ? 61 : 10;
+
+      // Subtle dashed max-lit outer arc when shadow/crouch shrinks effective range
+      const showMaxArc = !xray && effectiveRange < spec.visionRange * 0.96;
+      entry.maxArc.line.visible = showMaxArc;
+      if (showMaxArc) {
+        const maxLitRange = spec.visionRange * 1.12;
+        const maxPoly = computeVisionPolygon(floor, e.pos, e.facingRad, spec.peripheralHalfAngleRad, maxLitRange, VisionConeSystem.PERI_RAYS);
+        fillArcOutline(entry.maxArc, maxPoly, y + 0.084);
+        entry.maxArc.mat.color.set(colors.peri);
+        entry.maxArc.mat.opacity = 0.24;
       }
     }
     for (const [id, entry] of this.cones) {
       if (!seen.has(id)) {
         entry.core.mesh.visible = false;
         entry.peri.mesh.visible = false;
+        entry.outline.line.visible = false;
+        entry.maxArc.line.visible = false;
       }
     }
   }
@@ -246,8 +346,10 @@ export class VisionConeSystem {
 // Diegetic suspicion gauges & bark bubbles
 // ---------------------------------------------------------------------------
 
-const GAUGE_W = 320;
-const GAUGE_H = 240;
+const GAUGE_W = 310;
+const GAUGE_H = 236;
+
+const _proj = new THREE.Vector3();
 
 function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
   const words = text.split(/\s+/);
@@ -304,7 +406,7 @@ export class SuspicionGauges {
     const mat = this.bag.track(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
     const sprite = new THREE.Sprite(mat);
     sprite.center.set(0.5, 0);
-    sprite.scale.set(3.4, 2.55, 1);
+    sprite.scale.set(2.9, 2.28, 1);
     sprite.renderOrder = 100;
     this.group.add(sprite);
     return { sprite, mat, tex, canvas, ctx, key: '' };
@@ -320,13 +422,13 @@ export class SuspicionGauges {
     const r = 30;
     // Bark bubble
     if (e.bark) {
-      ctx.font = '600 21px Inter, system-ui, sans-serif';
-      const lines = wrapText(ctx, e.bark.text, 268, 2);
+      ctx.font = '600 18px Inter, system-ui, sans-serif';
+      const lines = wrapText(ctx, e.bark.text, 266, 3);
       const tw = Math.max(...lines.map((l) => ctx.measureText(l).width));
-      const bw = Math.min(GAUGE_W - 8, tw + 30);
-      const bh = 20 + lines.length * 26;
+      const bw = Math.min(GAUGE_W - 8, tw + 26);
+      const bh = 18 + lines.length * 22;
       const bx = gx - bw / 2;
-      const by = gy - r - 18 - bh;
+      const by = gy - r - 16 - bh;
       ctx.save();
       ctx.shadowColor = 'rgba(0,0,0,0.6)';
       ctx.shadowBlur = 10;
@@ -353,7 +455,7 @@ export class SuspicionGauges {
       ctx.fillStyle = '#17110a';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      lines.forEach((l, i) => ctx.fillText(l, gx, by + 10 + 13 + i * 26));
+      lines.forEach((l, i) => ctx.fillText(l, gx, by + 9 + 11 + i * 22));
     }
     // Gauge
     if (e.suspicion > 4 || stage !== 'unaware') {
@@ -390,7 +492,7 @@ export class SuspicionGauges {
     g.tex.needsUpdate = true;
   }
 
-  update(enemies: EnemyState[], visible: (e: EnemyState) => boolean, headHeight: (e: EnemyState) => number): void {
+  update(enemies: EnemyState[], visible: (e: EnemyState) => boolean, headHeight: (e: EnemyState) => number, camera?: THREE.Camera): void {
     const seen = new Set<string>();
     for (const e of enemies) {
       const show = visible(e) && (e.suspicion > 4 || e.bark != null || e.alertStage !== 'unaware');
@@ -410,7 +512,28 @@ export class SuspicionGauges {
         g.key = key;
       }
       g.sprite.visible = true;
-      g.sprite.position.set(e.pos.x, e.floor * FLOOR_HEIGHT + headHeight(e), e.pos.z);
+      _proj.set(e.pos.x, e.floor * FLOOR_HEIGHT + headHeight(e), e.pos.z);
+      // Pull bark/gauge sprites gently inward when projected near screen edges so speech never clips
+      if (camera) {
+        _proj.project(camera);
+        if (_proj.z >= -1 && _proj.z <= 1) {
+          const maxX = e.bark ? 0.72 : 0.86;
+          const maxY = e.bark ? 0.62 : 0.82;
+          const minY = -0.78;
+          const cx = THREE.MathUtils.clamp(_proj.x, -maxX, maxX);
+          const cy = THREE.MathUtils.clamp(_proj.y, minY, maxY);
+          if (cx !== _proj.x || cy !== _proj.y) {
+            _proj.set(cx, cy, _proj.z).unproject(camera);
+            g.sprite.position.copy(_proj);
+          } else {
+            g.sprite.position.set(e.pos.x, e.floor * FLOOR_HEIGHT + headHeight(e), e.pos.z);
+          }
+        } else {
+          g.sprite.position.set(e.pos.x, e.floor * FLOOR_HEIGHT + headHeight(e), e.pos.z);
+        }
+      } else {
+        g.sprite.position.set(e.pos.x, e.floor * FLOOR_HEIGHT + headHeight(e), e.pos.z);
+      }
       const barkFade = e.bark ? THREE.MathUtils.clamp(e.bark.ttl / 0.4, 0, 1) : 1;
       g.mat.opacity = e.bark && e.suspicion <= 4 ? barkFade : 1;
     }
@@ -707,11 +830,59 @@ export class CoinSystem {
 // Aether Lens X-ray overlay
 // ---------------------------------------------------------------------------
 
+const FLOOR_XRAY_COLORS: Record<FloorId, string> = {
+  0: '#2dd4bf', // B1 teal
+  1: '#38bdf8', // 1F sky cyan
+  2: '#fbbf24', // 2F amber gold
+  3: '#fb923c', // 3F copper
+  4: '#c084fc', // ROOF violet
+};
+
+const FLOOR_SHORT_CODES: Record<FloorId, string> = {
+  0: 'B1',
+  1: '1F',
+  2: '2F',
+  3: '3F',
+  4: 'RF',
+};
+
+const XRAY_LINE_VERT = /* glsl */ `
+  attribute vec3 color;
+  varying vec3 vColor;
+  varying vec3 vWorld;
+  void main() {
+    vColor = color;
+    vec4 w = modelMatrix * vec4(position, 1.0);
+    vWorld = w.xyz;
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }
+`;
+
+const XRAY_LINE_FRAG = /* glsl */ `
+  uniform float uOpacity;
+  uniform float uPeekMask;
+  uniform vec2 uPeekCenter;
+  uniform float uPeekRadius;
+  varying vec3 vColor;
+  varying vec3 vWorld;
+  void main() {
+    float mask = 1.0;
+    if (uPeekMask > 0.5) {
+      float d = distance(vWorld.xz, uPeekCenter);
+      mask = smoothstep(uPeekRadius * 0.92, uPeekRadius * 1.18, d);
+    }
+    float a = uOpacity * mask;
+    if (a < 0.01) discard;
+    gl_FragColor = vec4(vColor, a);
+  }
+`;
+
 interface XrayFloor {
   group: THREE.Group;
-  lineMat: THREE.LineBasicMaterial;
+  lineMat: THREE.ShaderMaterial;
   planeMat: THREE.MeshBasicMaterial;
   labelMat: THREE.SpriteMaterial;
+  hue: THREE.Color;
 }
 
 interface Conduit {
@@ -758,7 +929,16 @@ export class AetherOverlay {
   private readonly bag = new ResourceBag();
   private readonly floors: XrayFloor[] = [];
   private readonly conduits: Conduit[] = [];
-  private readonly heat: Array<{ body: THREE.Mesh; mat: THREE.MeshBasicMaterial; glow: THREE.Sprite; glowMat: THREE.SpriteMaterial }> = [];
+  private readonly shafts: Array<{ mesh: THREE.Mesh; mat: THREE.ShaderMaterial }> = [];
+  private readonly heat: Array<{
+    body: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    glow: THREE.Sprite;
+    glowMat: THREE.SpriteMaterial;
+    tag: THREE.Sprite;
+    tagMat: THREE.SpriteMaterial;
+  }> = [];
+  private readonly floorTagTextures: Record<FloorId, THREE.CanvasTexture>;
   private readonly clues: Array<{ mesh: THREE.Mesh; glow: THREE.Sprite }> = [];
   private readonly comms: THREE.LineSegments;
   private readonly commsGeo: THREE.BufferGeometry;
@@ -780,14 +960,25 @@ export class AetherOverlay {
     parent.add(this.group);
     this.textures = textures;
 
-    const wallC = new THREE.Color('#8ff0ff');
-    const propC = new THREE.Color('#3aa8d8');
-    const hedgeC = new THREE.Color('#3ad8a8');
+    // Pre-build 5 crisp floor code tag textures for enemy X-Ray silhouettes
+    this.floorTagTextures = {
+      0: this.bag.track(makeLabelTexture(FLOOR_SHORT_CODES[0], { color: FLOOR_XRAY_COLORS[0], glow: FLOOR_XRAY_COLORS[0], width: 128, height: 64, font: '700 42px JetBrains Mono, monospace' })),
+      1: this.bag.track(makeLabelTexture(FLOOR_SHORT_CODES[1], { color: FLOOR_XRAY_COLORS[1], glow: FLOOR_XRAY_COLORS[1], width: 128, height: 64, font: '700 42px JetBrains Mono, monospace' })),
+      2: this.bag.track(makeLabelTexture(FLOOR_SHORT_CODES[2], { color: FLOOR_XRAY_COLORS[2], glow: FLOOR_XRAY_COLORS[2], width: 128, height: 64, font: '700 42px JetBrains Mono, monospace' })),
+      3: this.bag.track(makeLabelTexture(FLOOR_SHORT_CODES[3], { color: FLOOR_XRAY_COLORS[3], glow: FLOOR_XRAY_COLORS[3], width: 128, height: 64, font: '700 42px JetBrains Mono, monospace' })),
+      4: this.bag.track(makeLabelTexture(FLOOR_SHORT_CODES[4], { color: FLOOR_XRAY_COLORS[4], glow: FLOOR_XRAY_COLORS[4], width: 128, height: 64, font: '700 42px JetBrains Mono, monospace' })),
+    };
+
     const portalC = new THREE.Color('#5affb0');
-    const outlineC = new THREE.Color('#bff8ff');
     for (const floor of floorDefs) {
       const g = new THREE.Group();
       g.position.y = floor.id * FLOOR_HEIGHT;
+      const hue = new THREE.Color(FLOOR_XRAY_COLORS[floor.id]);
+      const outlineC = hue.clone().lerp(new THREE.Color('#ffffff'), 0.35);
+      const wallC = hue.clone();
+      const propC = hue.clone().multiplyScalar(0.68);
+      const hedgeC = hue.clone().lerp(new THREE.Color('#3ad8a8'), 0.45);
+
       const pos: number[] = [];
       const col: number[] = [];
       pushBoxEdges(pos, col, outlineC, 0, worldW, 0.02, 0.02, 0, worldD);
@@ -804,7 +995,20 @@ export class AetherOverlay {
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       const lineMat = this.bag.track(
-        new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.75, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }),
+        new THREE.ShaderMaterial({
+          uniforms: {
+            uOpacity: { value: 0.75 },
+            uPeekMask: { value: 0 },
+            uPeekCenter: { value: new THREE.Vector2() },
+            uPeekRadius: { value: 7.5 },
+          },
+          vertexShader: XRAY_LINE_VERT,
+          fragmentShader: XRAY_LINE_FRAG,
+          transparent: true,
+          depthTest: false,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        }),
       );
       const lines = new THREE.LineSegments(geo, lineMat);
       lines.renderOrder = 55;
@@ -815,7 +1019,7 @@ export class AetherOverlay {
       grid.wrapS = grid.wrapT = THREE.RepeatWrapping;
       grid.needsUpdate = true;
       const planeMat = this.bag.track(
-        new THREE.MeshBasicMaterial({ color: '#48d6e8', map: grid, transparent: true, opacity: 0.22, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+        new THREE.MeshBasicMaterial({ color: hue, map: grid, transparent: true, opacity: 0.16, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
       );
       const planeGeo = this.bag.track(new THREE.PlaneGeometry(worldW, worldD).rotateX(-Math.PI / 2));
       const plane = new THREE.Mesh(planeGeo, planeMat);
@@ -823,17 +1027,17 @@ export class AetherOverlay {
       plane.renderOrder = 50;
       g.add(plane);
       const labelTex = this.bag.track(
-        makeLabelTexture(`${floorCodes[floor.id] ?? floor.id}`, { color: '#d8fbff', glow: '#48d6e8', width: 256, height: 96, font: '700 54px Cinzel, Georgia, serif' }),
+        makeLabelTexture(`${floorCodes[floor.id] ?? floor.id}`, { color: FLOOR_XRAY_COLORS[floor.id], glow: FLOOR_XRAY_COLORS[floor.id], width: 256, height: 96, font: '700 54px Cinzel, Georgia, serif' }),
       );
       const labelMat = this.bag.track(new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false, depthWrite: false }));
       const label = new THREE.Sprite(labelMat);
       label.center.set(0.5, 0.5);
-      label.scale.set(2.4, 0.9, 1);
-      label.position.set(-1.3, 0.8, worldD - 1.2);
+      label.scale.set(2.8, 1.05, 1);
+      label.position.set(-1.6, 0.9, worldD - 1.2);
       label.renderOrder = 58;
       g.add(label);
       this.group.add(g);
-      this.floors[floor.id] = { group: g, lineMat, planeMat, labelMat };
+      this.floors[floor.id] = { group: g, lineMat, planeMat, labelMat, hue };
       this.allInteractables.push(...floor.interactables);
 
       // Conduits from puzzle switches
@@ -846,13 +1050,13 @@ export class AetherOverlay {
         const riseY = Math.max(fy, ty) + 2.6;
         const pts = [
           a,
-          new THREE.Vector3(a.x, (fy === ty ? riseY : (fy + ty) / 2 + 1.2), a.z),
-          new THREE.Vector3((a.x + b.x) / 2, (fy === ty ? riseY : (fy + ty) / 2 + 1.6), (a.z + b.z) / 2),
-          new THREE.Vector3(b.x, (fy === ty ? riseY : (fy + ty) / 2 + 1.2), b.z),
+          new THREE.Vector3(a.x, fy === ty ? riseY : (fy + ty) / 2 + 1.2, a.z),
+          new THREE.Vector3((a.x + b.x) / 2, fy === ty ? riseY : (fy + ty) / 2 + 1.6, (a.z + b.z) / 2),
+          new THREE.Vector3(b.x, fy === ty ? riseY : (fy + ty) / 2 + 1.2, b.z),
           b,
         ];
         const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-        const tube = this.bag.track(new THREE.TubeGeometry(curve, 96, 0.07, 8, false));
+        const tube = this.bag.track(new THREE.TubeGeometry(curve, 96, 0.08, 8, false));
         const mat = this.bag.track(
           new THREE.ShaderMaterial({
             uniforms: {
@@ -891,6 +1095,37 @@ export class AetherOverlay {
       }
     }
 
+    // Vertical luminous portal shaft columns connecting paired portals across floors
+    for (const p of portals) {
+      if (p.isEscape || p.fromFloor === p.toFloor) continue;
+      const a = new THREE.Vector3(p.fromPos.x, p.fromFloor * FLOOR_HEIGHT + 0.12, p.fromPos.z);
+      const b = new THREE.Vector3(p.toPos.x, p.toFloor * FLOOR_HEIGHT + 0.12, p.toPos.z);
+      const mid = new THREE.Vector3((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+      const curve = new THREE.CatmullRomCurve3([a, mid, b]);
+      const tube = this.bag.track(new THREE.TubeGeometry(curve, 24, p.kind === 'lift' ? 0.22 : 0.14, 10, false));
+      const shaftColor = p.kind === 'lift' ? '#3ee08f' : p.kind === 'grate' ? '#2dd4bf' : p.kind === 'hatch' ? '#c084fc' : '#f2d49a';
+      const mat = this.bag.track(
+        new THREE.ShaderMaterial({
+          uniforms: {
+            uColor: { value: new THREE.Color(shaftColor) },
+            uTime: { value: 0 },
+            uActive: { value: 0.4 },
+            uOpacity: { value: 0.52 },
+          },
+          vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+          fragmentShader: CONDUIT_FRAG,
+          transparent: true,
+          depthTest: false,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        }),
+      );
+      const mesh = new THREE.Mesh(tube, mat);
+      mesh.renderOrder = 56;
+      this.group.add(mesh);
+      this.shafts.push({ mesh, mat });
+    }
+
     this.heatGeo = this.bag.track(new THREE.CapsuleGeometry(0.26, 1.1, 4, 10));
     this.houndHeatGeo = this.bag.track(new THREE.CapsuleGeometry(0.22, 0.6, 4, 10).rotateX(Math.PI / 2));
     this.clueGeo = this.bag.track(new THREE.OctahedronGeometry(0.22));
@@ -919,65 +1154,113 @@ export class AetherOverlay {
   }
 
   /**
-   * mode 'aether': all floors + conduits + heat + clues + comms network.
-   * mode 'ghost':  only `ghostFloor` as a faint outline (portal peek).
+   * mode 'aether': all floors + portal shafts + conduits + enemy heat + floor tags + clues + comms network.
+   * mode 'ghost':  only `ghostFloor` outline (masked outside peek aperture) + dim warning silhouettes for own-floor guards.
    */
-  update(state: GameState, mode: 'off' | 'aether' | 'ghost', ghostFloor: FloorId, time: number): void {
+  update(
+    state: GameState,
+    mode: 'off' | 'aether' | 'ghost',
+    ghostFloor: FloorId,
+    time: number,
+    peekMask?: { center: Vec2; radius: number } | null,
+  ): void {
     this.group.visible = mode !== 'off';
     if (mode === 'off') return;
     const aether = mode === 'aether';
-    const shimmer = 0.85 + 0.15 * Math.sin(time * 3.2);
+    const ghost = mode === 'ghost';
+    const shimmer = 0.88 + 0.12 * Math.sin(time * 3.2);
     this.floors.forEach((f, id) => {
       if (!f) return;
       const show = aether || id === ghostFloor;
       f.group.visible = show;
       const own = id === state.player.floor;
-      f.lineMat.opacity = aether ? (own ? 0.92 : 0.52) * shimmer : 0.32;
-      f.planeMat.color.set(own && aether ? '#7ce8ff' : '#32b8d4');
-      f.planeMat.opacity = aether ? (own ? 0.24 : 0.11) : 0.06;
-      f.labelMat.opacity = aether ? (own ? 1.0 : 0.72) : 0.0;
+      f.lineMat.uniforms.uOpacity.value = aether ? (own ? 0.9 : 0.68) * shimmer : 0.24;
+      f.lineMat.uniforms.uPeekMask.value = ghost && peekMask ? 1 : 0;
+      if (peekMask) {
+        (f.lineMat.uniforms.uPeekCenter.value as THREE.Vector2).set(peekMask.center.x, peekMask.center.z);
+        f.lineMat.uniforms.uPeekRadius.value = peekMask.radius;
+      }
+      f.planeMat.color.copy(f.hue);
+      // Keep current floor solid underneath during Aether (minimal grid tint on own floor, subtle tinted planes on other floors)
+      f.planeMat.opacity = aether ? (own ? 0.06 : 0.13) : 0.0;
+      f.labelMat.opacity = aether ? (own ? 1.0 : 0.88) : 0.0;
     });
     const flags = state.player.flags;
     for (const c of this.conduits) {
-      const show = aether;
-      c.mesh.visible = show;
-      c.label.visible = show;
-      c.nodes.forEach((n) => (n.visible = show));
+      c.mesh.visible = aether;
+      c.label.visible = aether;
+      c.nodes.forEach((n) => (n.visible = aether));
       c.mat.uniforms.uTime.value = time;
       c.mat.uniforms.uActive.value = c.def.setsFlag && flags[c.def.setsFlag] ? 1 : 0;
     }
+    for (const s of this.shafts) {
+      s.mesh.visible = aether;
+      s.mat.uniforms.uTime.value = time;
+    }
 
-    // Heat silhouettes for every guard (aether only)
+    // Heat silhouettes: all floors in Aether mode; dim red-amber warning silhouettes for own-floor guards during Peek!
     let h = 0;
-    if (aether) {
-      for (const e of state.enemies) {
-        while (this.heat.length <= h) {
-          const mat = this.bag.track(new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
-          const body = new THREE.Mesh(this.heatGeo, mat);
-          body.renderOrder = 63;
-          const glowMat = this.bag.track(new THREE.SpriteMaterial({ map: this.textures.get('glow'), transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
-          const glow = new THREE.Sprite(glowMat);
-          glow.renderOrder = 62;
-          this.group.add(body, glow);
-          this.heat.push({ body, mat, glow, glowMat });
-        }
-        const slot = this.heat[h++];
-        const y = e.floor * FLOOR_HEIGHT;
-        const hound = e.archetype === 'clockwork_hound';
-        slot.body.geometry = hound ? this.houndHeatGeo : this.heatGeo;
-        slot.body.position.set(e.pos.x, y + (hound ? 0.6 : 0.95), e.pos.z);
-        slot.body.rotation.y = Math.PI / 2 - e.facingRad;
+    const enemiesForHeat = aether
+      ? state.enemies
+      : ghost
+        ? state.enemies.filter((e) => e.floor === state.player.floor)
+        : [];
+    for (const e of enemiesForHeat) {
+      while (this.heat.length <= h) {
+        const mat = this.bag.track(new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+        const body = new THREE.Mesh(this.heatGeo, mat);
+        body.renderOrder = 63;
+        const glowMat = this.bag.track(new THREE.SpriteMaterial({ map: this.textures.get('glow'), transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+        const glow = new THREE.Sprite(glowMat);
+        glow.renderOrder = 62;
+        const tagMat = this.bag.track(new THREE.SpriteMaterial({ map: this.floorTagTextures[0], transparent: true, depthTest: false, depthWrite: false }));
+        const tag = new THREE.Sprite(tagMat);
+        tag.scale.set(1.2, 0.6, 1);
+        tag.renderOrder = 65;
+        this.group.add(body, glow, tag);
+        this.heat.push({ body, mat, glow, glowMat, tag, tagMat });
+      }
+      const slot = this.heat[h++];
+      const y = e.floor * FLOOR_HEIGHT;
+      const hound = e.archetype === 'clockwork_hound';
+      slot.body.geometry = hound ? this.houndHeatGeo : this.heatGeo;
+      slot.body.position.set(e.pos.x, y + (hound ? 0.6 : 0.95), e.pos.z);
+      slot.body.rotation.y = Math.PI / 2 - e.facingRad;
+      if (aether) {
         const col = e.alertStage === 'unaware' ? '#ff8a3a' : STAGE_COLORS[e.alertStage];
         slot.mat.color.set(col);
-        slot.mat.opacity = 0.55 + 0.25 * Math.sin(time * 5 + h);
+        slot.mat.opacity = 0.6 + 0.25 * Math.sin(time * 5 + h);
         slot.glow.position.set(e.pos.x, y + 1.0, e.pos.z);
         slot.glow.scale.setScalar(2.4);
         slot.glowMat.color.set(ENEMY_SPECS[e.archetype].accentColor);
-        slot.glowMat.opacity = 0.75;
-        slot.body.visible = slot.glow.visible = true;
+        slot.glowMat.opacity = 0.72;
+        const tex = this.floorTagTextures[e.floor];
+        if (slot.tagMat.map !== tex) {
+          slot.tagMat.map = tex;
+          slot.tagMat.needsUpdate = true;
+        }
+        slot.tagMat.opacity = 0.95;
+        slot.tag.position.set(e.pos.x, y + (hound ? 1.65 : 2.35), e.pos.z);
+        slot.tag.visible = true;
+      } else {
+        // Peek own-floor guard danger silhouette (red-amber pulsing warning)
+        const nearDist = Math.hypot(e.pos.x - state.player.pos.x, e.pos.z - state.player.pos.z);
+        const danger = THREE.MathUtils.clamp(1 - nearDist / 10, 0.25, 1);
+        slot.mat.color.set(e.alertStage === 'unaware' ? '#ff7a33' : '#ff2a3a');
+        slot.mat.opacity = (0.28 + danger * 0.34) * (0.78 + 0.22 * Math.sin(time * (4 + danger * 6) + h));
+        slot.glow.position.set(e.pos.x, y + 1.0, e.pos.z);
+        slot.glow.scale.setScalar(1.8 + danger * 1.0);
+        slot.glowMat.color.set('#ff4a2a');
+        slot.glowMat.opacity = 0.26 + danger * 0.32;
+        slot.tag.visible = false;
       }
+      slot.body.visible = slot.glow.visible = true;
     }
-    for (let i = h; i < this.heat.length; i++) this.heat[i].body.visible = this.heat[i].glow.visible = false;
+    for (let i = h; i < this.heat.length; i++) {
+      this.heat[i].body.visible = false;
+      this.heat[i].glow.visible = false;
+      this.heat[i].tag.visible = false;
+    }
 
     // Uncollected clues & items on every floor
     let c = 0;
@@ -1059,7 +1342,7 @@ export class AetherOverlay {
 
     this.playerMarker.visible = true;
     this.playerMarker.position.set(state.player.pos.x, state.player.floor * FLOOR_HEIGHT + 0.9, state.player.pos.z);
-    this.playerMarker.scale.setScalar((aether ? 2.0 : 1.4) + Math.sin(time * 4) * 0.2);
+    this.playerMarker.scale.setScalar((aether ? 2.2 : 1.35) + Math.sin(time * 4) * 0.2);
   }
 
   dispose(): void {
@@ -1067,6 +1350,7 @@ export class AetherOverlay {
     this.bag.dispose();
     this.floors.length = 0;
     this.conduits.length = 0;
+    this.shafts.length = 0;
     this.heat.length = 0;
     this.clues.length = 0;
   }
@@ -1167,13 +1451,12 @@ export class PeekAperture {
   readonly group = new THREE.Group();
   private readonly bag = new ResourceBag();
   private readonly maskMat: THREE.ShaderMaterial;
-  private readonly ring: THREE.Mesh;
-  private readonly ringMat: THREE.MeshBasicMaterial;
-  private readonly glowRing: THREE.Mesh;
-  private readonly glowMat: THREE.MeshBasicMaterial;
+  private readonly maskMesh: THREE.Mesh;
   private openness = 0;
+  private lastCenter: Vec2 | null = null;
+  private lastMaskY = 1;
 
-  constructor(parent: THREE.Object3D, textures: TextureLibrary, color: string) {
+  constructor(parent: THREE.Object3D, _textures: TextureLibrary, color: string) {
     this.group.name = 'peek-aperture';
     this.group.visible = false;
     parent.add(this.group);
@@ -1188,40 +1471,40 @@ export class PeekAperture {
         depthTest: false,
       }),
     );
-    const mask = new THREE.Mesh(maskGeo, this.maskMat);
-    mask.renderOrder = 40;
-    mask.frustumCulled = false;
-    this.group.add(mask);
-    const ringGeo = this.bag.track(new THREE.RingGeometry(0.985, 1.0, 128).rotateX(-Math.PI / 2));
-    this.ringMat = this.bag.track(new THREE.MeshBasicMaterial({ color: '#e6b85c', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-    this.ring = new THREE.Mesh(ringGeo, this.ringMat);
-    this.ring.renderOrder = 41;
-    const softGeo = this.bag.track(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2));
-    this.glowMat = this.bag.track(new THREE.MeshBasicMaterial({ color: '#e6b85c', map: textures.get('ring_soft'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-    this.glowRing = new THREE.Mesh(softGeo, this.glowMat);
-    this.glowRing.renderOrder = 41;
-    this.group.add(this.ring, this.glowRing);
+    this.maskMesh = new THREE.Mesh(maskGeo, this.maskMat);
+    this.maskMesh.renderOrder = 40;
+    this.maskMesh.frustumCulled = false;
+    this.group.add(this.maskMesh);
   }
 
-  /** `maskY` sits above the tallest geometry of the target floor; `floorY` is its slab. */
-  update(active: boolean, center: Vec2 | null, floorY: number, maskY: number, radius: number, dt: number, time: number, bg: THREE.Color): void {
+  /** `maskY` sits above the tallest geometry of the target floor so tall pillars never poke through. */
+  update(active: boolean, center: Vec2 | null, maskY: number, radius: number, dt: number, bg: THREE.Color, forceHide = false): void {
+    if (forceHide) {
+      this.openness = 0;
+      this.group.visible = false;
+      this.maskMat.uniforms.uOpacity.value = 0;
+      return;
+    }
+    if (active && center) {
+      this.lastCenter = { x: center.x, z: center.z };
+      this.lastMaskY = maskY;
+    }
     const goal = active && center ? 1 : 0;
     this.openness += (goal - this.openness) * (1 - Math.exp(-dt / 0.16));
-    this.group.visible = this.openness > 0.01;
-    if (!this.group.visible || !center) return;
+    if (this.openness <= 0.01 || !this.lastCenter) {
+      this.group.visible = false;
+      this.maskMat.uniforms.uOpacity.value = 0;
+      if (this.openness <= 0.01) this.openness = 0;
+      return;
+    }
+    this.group.visible = true;
     const r = radius * (0.55 + 0.45 * this.openness);
     const u = this.maskMat.uniforms;
-    (u.uCenter.value as THREE.Vector2).set(center.x, center.z);
+    (u.uCenter.value as THREE.Vector2).set(this.lastCenter.x, this.lastCenter.z);
     u.uRadius.value = r;
-    u.uOpacity.value = 0.94 * this.openness;
+    u.uOpacity.value = 0.95 * this.openness;
     (u.uColor.value as THREE.Color).copy(bg);
-    this.group.children[0].position.y = maskY;
-    this.ring.position.set(center.x, floorY + 0.06, center.z);
-    this.ring.scale.setScalar(r * 0.9);
-    this.ringMat.opacity = 0.85 * this.openness;
-    this.glowRing.position.set(center.x, floorY + 0.05, center.z);
-    this.glowRing.scale.setScalar(r * 0.95 + Math.sin(time * 3) * 0.08);
-    this.glowMat.opacity = 0.55 * this.openness;
+    this.maskMesh.position.y = this.lastMaskY;
   }
 
   dispose(): void {

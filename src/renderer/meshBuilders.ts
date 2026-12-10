@@ -424,6 +424,9 @@ export interface PortalVisual {
   chevronMat: THREE.MeshStandardMaterial;
   padlock: THREE.Group;
   label: THREE.Sprite;
+  labelMat: THREE.SpriteMaterial;
+  lockedLabelTex?: THREE.CanvasTexture;
+  unlockedLabelTex: THREE.CanvasTexture;
   baseColor: THREE.Color;
   phase: number;
 }
@@ -1501,8 +1504,11 @@ function buildPortal(p: PortalDef, pos: Vec2, target: FloorId, floor: FloorDef, 
   // Destination label sprite
   const code = ctx.floorCodes[target] ?? `${target}F`;
   const labelText = p.isEscape ? '✦ ESCAPE' : target === floor.id ? code : `${up ? '▲' : '▼'} ${code}`;
-  const labelTex = lib.own(makeLabelTexture(labelText, { color: colorHex, glow: colorHex, font: '700 52px Cinzel, Georgia, serif', width: 384, height: 96 }));
-  const labelMat = lib.own(new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthWrite: false, depthTest: false }));
+  const unlockedLabelTex = lib.own(makeLabelTexture(labelText, { color: colorHex, glow: colorHex, font: '700 52px Cinzel, Georgia, serif', width: 384, height: 96 }));
+  const lockedLabelTex = p.isEscape && (p.id === 'escape_gate' || floor.id === 1)
+    ? lib.own(makeLabelTexture('OUTER GATE', { color: '#c4a46a', glow: '#6a5228', font: '600 44px Cinzel, Georgia, serif', width: 384, height: 96 }))
+    : undefined;
+  const labelMat = lib.own(new THREE.SpriteMaterial({ map: lockedLabelTex ?? unlockedLabelTex, transparent: true, depthWrite: false, depthTest: false }));
   const label = new THREE.Sprite(labelMat);
   label.scale.set(1.95, 0.49, 1);
   label.position.y = 2.85;
@@ -1522,6 +1528,9 @@ function buildPortal(p: PortalDef, pos: Vec2, target: FloorId, floor: FloorDef, 
     chevronMat,
     padlock,
     label,
+    labelMat,
+    lockedLabelTex,
+    unlockedLabelTex,
     baseColor,
     phase: (x + z) * 0.7,
   };
@@ -1664,7 +1673,7 @@ function buildInteractable(it: InteractableDef, fv: FloorVisual, ctx: FloorBuild
       add(box, cm.gold, 0, 1.97, 0, 2.3, 0.06, 0.14);
       add(box, cm.wood, -0.9, 0.3, 0, 0.08, 0.6, 0.3);
       add(box, cm.wood, 0.9, 0.3, 0, 0.08, 0.6, 0.3);
-      const keys: TextureKey[] = ['portrait_sol', 'portrait_luna', 'portrait_comet'];
+      const keys: TextureKey[] = ['portrait_luna', 'portrait_comet', 'portrait_sol'];
       keys.forEach((k, i) => {
         const mat = lib.std(`portrait:${k}`, { map: lib.textures.get(k), emissive: '#ffffff', emissiveMap: lib.textures.get(k), emissiveIntensity: 0.35, roughness: 0.6 });
         add(lib.geo('plane1', () => new THREE.PlaneGeometry(1, 1)), mat, (i - 1) * 0.7, 1.2, 0.056, 0.56, 0.7, 1);
@@ -1884,19 +1893,28 @@ export function animateFloor(fv: FloorVisual, ctx: FloorAnimContext): void {
 
   // Portals: lock state, pulse, billboarded chevrons
   const billboardYaw = Math.PI / 2 - ctx.cameraAzimuth;
+  const mutedBrass = _tmpC.set('#a88850');
   for (const pv of fv.portals) {
     const locked = !!pv.def.lockedByFlag && !ctx.flags[pv.def.lockedByFlag];
+    const subduedGate = locked && !!pv.lockedLabelTex;
+    const desiredTex = subduedGate ? pv.lockedLabelTex! : pv.unlockedLabelTex;
+    if (pv.labelMat.map !== desiredTex) {
+      pv.labelMat.map = desiredTex;
+      pv.labelMat.needsUpdate = true;
+    }
+    pv.labelMat.opacity = subduedGate ? 0.72 : 1.0;
     const pulse = 0.5 + 0.5 * Math.sin(t * 2.4 + pv.phase);
-    pv.padlock.visible = locked;
+    pv.padlock.visible = locked && !subduedGate;
     pv.padlock.rotation.y = billboardYaw;
     pv.padlock.position.y = 1.55 + Math.sin(t * 1.6 + pv.phase) * 0.05;
-    const beamColor = locked ? _tmpC.copy(_amber).multiplyScalar(0.7) : pv.baseColor;
-    (pv.beamMat.uniforms.uColor.value as THREE.Color).copy(beamColor);
-    pv.beamMat.uniforms.uOpacity.value = locked ? 0.18 : 0.34 + pulse * 0.16;
+    const beamColor = subduedGate ? mutedBrass : locked ? _amber : pv.baseColor;
+    (pv.beamMat.uniforms.uColor.value as THREE.Color).copy(beamColor).multiplyScalar(locked ? 0.7 : 1);
+    pv.beamMat.uniforms.uOpacity.value = subduedGate ? 0.08 : locked ? 0.18 : 0.34 + pulse * 0.16;
     pv.beamMat.uniforms.uTime.value = t;
-    pv.haloMat.color.copy(locked ? _amber : pv.def.isEscape ? pv.baseColor : _emerald);
-    pv.haloMat.opacity = locked ? 0.45 + pulse * 0.2 : 0.65 + pulse * 0.35;
+    pv.haloMat.color.copy(subduedGate ? mutedBrass : locked ? _amber : pv.def.isEscape ? pv.baseColor : _emerald);
+    pv.haloMat.opacity = subduedGate ? 0.28 + pulse * 0.08 : locked ? 0.45 + pulse * 0.2 : 0.65 + pulse * 0.35;
     pv.halo.scale.setScalar(1.9 + pulse * 0.25);
+    pv.chevron.visible = !subduedGate;
     pv.chevron.rotation.y = billboardYaw;
     pv.chevron.position.y = Math.sin(t * 2.0 + pv.phase) * 0.12;
     pv.chevronMat.emissive.copy(locked ? _amber : pv.baseColor);
@@ -2046,15 +2064,17 @@ export function buildPlayerRig(lib: MaterialLibrary): PlayerRig {
   root.name = 'player';
   const body = new THREE.Group();
   root.add(body);
-  const navy = lib.std('playerCoat', { color: '#1d2a48', roughness: 0.78, metalness: 0.05 });
-  const navyDark = lib.std('playerCoatDark', { color: '#121a30', roughness: 0.85 });
-  const amber = lib.std('playerScarf', { color: '#d98a2c', roughness: 0.6, emissive: '#5a2a00', emissiveIntensity: 0.45 });
-  const hatMat = lib.std('playerHat', { color: '#151820', roughness: 0.7 });
+  const trenchTan = lib.std('playerCoat', { color: '#c9b28a', roughness: 0.72, metalness: 0.04, emissive: '#3a2d1b', emissiveIntensity: 0.28 });
+  const trousersDark = lib.std('playerCoatDark', { color: '#2b211a', roughness: 0.82 });
+  const beltLeather = lib.std('playerBelt', { color: '#3b2618', roughness: 0.65 });
+  const amber = lib.std('playerScarf', { color: '#e88b2d', roughness: 0.55, emissive: '#944a0c', emissiveIntensity: 0.6 });
+  const hatMat = lib.std('playerHat', { color: '#2a221d', roughness: 0.68, emissive: '#14100d', emissiveIntensity: 0.2 });
+  const ivoryBand = lib.std('playerHatBand', { color: '#f4ebd6', roughness: 0.45, emissive: '#786c52', emissiveIntensity: 0.42 });
   const limbGeo = lib.geo('limbCyl', () => new THREE.CylinderGeometry(1, 0.85, 1, 8));
 
-  const legL = limb(limbGeo, navyDark, 0.5, 0.075);
+  const legL = limb(limbGeo, trousersDark, 0.5, 0.075);
   legL.position.set(-0.1, 0.5, 0);
-  const legR = limb(limbGeo, navyDark, 0.5, 0.075);
+  const legR = limb(limbGeo, trousersDark, 0.5, 0.075);
   legR.position.set(0.1, 0.5, 0);
   body.add(legL, legR);
   const coat = new THREE.Mesh(
@@ -2070,12 +2090,12 @@ export function buildPlayerRig(lib: MaterialLibrary): PlayerRig {
         [0.0, 1.47],
       ]),
     ),
-    navy,
+    trenchTan,
   );
   coat.castShadow = true;
   body.add(coat);
   // Coat front split and belt
-  const belt = new THREE.Mesh(lib.geo('beltTorus', () => new THREE.TorusGeometry(0.235, 0.03, 6, 20).rotateX(Math.PI / 2)), navyDark);
+  const belt = new THREE.Mesh(lib.geo('beltTorus', () => new THREE.TorusGeometry(0.235, 0.03, 6, 20).rotateX(Math.PI / 2)), beltLeather);
   belt.position.y = 0.98;
   body.add(belt);
   const buckle = new THREE.Mesh(lib.geo('box1', () => new THREE.BoxGeometry(1, 1, 1)), cm.gold);
@@ -2083,10 +2103,10 @@ export function buildPlayerRig(lib: MaterialLibrary): PlayerRig {
   buckle.position.set(0, 0.98, 0.25);
   body.add(buckle);
   // Popped collar
-  const collar = new THREE.Mesh(lib.geo('collar', () => new THREE.CylinderGeometry(0.19, 0.15, 0.16, 14, 1, true)), lib.std('playerCollar', { color: '#26345a', roughness: 0.75, side: THREE.DoubleSide }));
+  const collar = new THREE.Mesh(lib.geo('collar', () => new THREE.CylinderGeometry(0.19, 0.15, 0.16, 14, 1, true)), lib.std('playerCollar', { color: '#dcc8a4', roughness: 0.72, emissive: '#3a2d1b', emissiveIntensity: 0.25, side: THREE.DoubleSide }));
   collar.position.y = 1.5;
   body.add(collar);
-  // Amber scarf: wrap + trailing tail on the chest
+  // Burnt-amber scarf: wrap + trailing tail on the chest
   const scarf = new THREE.Mesh(lib.geo('scarfTorus', () => new THREE.TorusGeometry(0.13, 0.05, 8, 18).rotateX(Math.PI / 2)), amber);
   scarf.position.y = 1.46;
   body.add(scarf);
@@ -2108,17 +2128,32 @@ export function buildPlayerRig(lib: MaterialLibrary): PlayerRig {
   const crown = new THREE.Mesh(lib.geo('fedoraCrown', () => new THREE.CylinderGeometry(0.12, 0.165, 0.12, 18)), hatMat);
   crown.position.y = 1.77;
   body.add(crown);
-  const band = new THREE.Mesh(lib.geo('fedoraBand', () => new THREE.CylinderGeometry(0.162, 0.168, 0.035, 18, 1, true)), amber);
+  const band = new THREE.Mesh(lib.geo('fedoraBand', () => new THREE.CylinderGeometry(0.162, 0.168, 0.04, 18, 1, true)), ivoryBand);
   band.position.y = 1.73;
   body.add(band);
   // Arms
-  const armL = limb(limbGeo, navy, 0.56, 0.07);
+  const armL = limb(limbGeo, trenchTan, 0.56, 0.07);
   armL.position.set(-0.28, 1.36, 0);
   armL.rotation.z = -0.12;
-  const armR = limb(limbGeo, navy, 0.56, 0.07);
+  const armR = limb(limbGeo, trenchTan, 0.56, 0.07);
   armR.position.set(0.28, 1.36, 0);
   armR.rotation.z = 0.12;
   body.add(armL, armR);
+
+  // Subtle luminous warm ground halo so player stands out unmistakably in deep shadows
+  const playerHaloMat = lib.own(new THREE.MeshBasicMaterial({
+    color: '#ffe2b0',
+    map: lib.textures.get('glow'),
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  }));
+  const playerHalo = new THREE.Mesh(lib.geo('flatUnit', () => flatPlane(1, 1)), playerHaloMat);
+  playerHalo.position.y = 0.055;
+  playerHalo.scale.setScalar(1.45);
+  playerHalo.renderOrder = 7;
+  root.add(playerHalo);
 
   // Stealth rings
   const ringSolidMat = lib.own(new THREE.MeshBasicMaterial({ color: '#ffb347', transparent: true, opacity: 0.8, depthWrite: false }));

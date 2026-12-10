@@ -24,6 +24,7 @@ import {
   rotateToward,
   stepEnemies,
 } from './stealthAI';
+import type { PortalTraversalRecord } from './stealthAI';
 import {
   CLUES,
   FLOORS,
@@ -148,6 +149,7 @@ export function createInitialGameState(): GameState {
       flags: {},
       usedInteractables: [],
       walkPhase: 0,
+      respawnGraceSec: 0,
     },
     enemies: buildInitialEnemies(),
     commsPulses: [],
@@ -183,6 +185,7 @@ export class GameSimulation {
   private audio: SoundEngine;
   private floors: Record<FloorId, FloorDef>;
   private pendingSounds: SoundEvent[] = [];
+  private lastPortalTraversal: PortalTraversalRecord | null = null;
   private footstepTimer = 0.12;
   private idCounter = 1;
 
@@ -280,6 +283,7 @@ export class GameSimulation {
   public rotateCamera(delta: 1 | -1): void {
     const next = (((this.state.cameraQuarterTurn + delta) % 4) + 4) % 4;
     this.state.cameraQuarterTurn = next as 0 | 1 | 2 | 3;
+    this.state.tutorialText = null;
     this.audio.playRotateCamera();
     this.emit();
   }
@@ -641,7 +645,18 @@ export class GameSimulation {
       const ep = this.resolvePortalEndpoints(portal, player.floor);
       if (!ep) return;
 
+      const prevFloor = player.floor;
+      this.lastPortalTraversal = {
+        portalId: portal.id,
+        fromFloor: prevFloor,
+        toFloor: ep.targetFloor,
+        fromPos: { x: ep.entryPos.x, z: ep.entryPos.z },
+        toPos: { x: ep.targetPos.x, z: ep.targetPos.z },
+        timeSec: this.state.clockTimeSec,
+      };
+
       this.clearPeekState(false);
+      this.state.tutorialText = null;
       player.floor = ep.targetFloor;
       player.pos = { x: ep.targetPos.x, z: ep.targetPos.z };
       player.velocity = { x: 0, z: 0 };
@@ -761,7 +776,7 @@ export class GameSimulation {
         this.audio.playMechanical('valve');
         this.pushToast(
           'Steam Pressure Restored',
-          'The Brass Freight Lift is now powered across Meridian House.',
+          'Boiler hydraulics are pressurized — freight lift and roof dome hydraulics are live.',
           'system',
           5.0
         );
@@ -845,10 +860,13 @@ export class GameSimulation {
             'Tumblers aligned (7-3-9)! Recovered the Brass Escapement Gear and Half-Burned Blueprint.',
         };
       }
+      this.emitSound(player.floor, player.pos, 6.2, 'mechanical', 1.15);
+      this.audio.playMechanical('breaker');
+      this.emit();
       return {
         solved: false,
         feedback:
-          'The brass cylinders lock tight. Cross-check the Foyer Ledger and the Gallery Portrait Trio.',
+          'The brass tumblers jam with a loud clank! Nearby patrols may have heard that.',
       };
     }
 
@@ -889,10 +907,13 @@ export class GameSimulation {
       };
     }
 
+    this.emitSound(player.floor, player.pos, 6.2, 'mechanical', 1.15);
+    this.audio.playMechanical('breaker');
+    this.emit();
     return {
       solved: false,
       feedback:
-        'The prism refracts into darkness. Check the Cistern Tide-Sluice Plate and the Cartographer’s Globe.',
+        'The azimuth gears grind with a loud clank — the prism stays dark.',
     };
   }
 
@@ -1022,6 +1043,7 @@ export class GameSimulation {
       this.state.clockTimeSec
     );
     player.onCreakyFloor = isCreakyAt(checkpointFloor, checkpointPos);
+    player.respawnGraceSec = 2.5;
 
     this.state.enemies = buildInitialEnemies();
     this.state.commsPulses = [];
@@ -1031,6 +1053,7 @@ export class GameSimulation {
     this.state.activePuzzle = null;
     this.state.phase = 'playing';
     this.pendingSounds = [];
+    this.lastPortalTraversal = null;
     this.footstepTimer = 0.15;
 
     const fl = getFloor(checkpointFloor);
@@ -1050,6 +1073,7 @@ export class GameSimulation {
     this.state.muted = wasMuted;
     this.state.phase = 'playing';
     this.pendingSounds = [];
+    this.lastPortalTraversal = null;
     this.footstepTimer = 0.12;
     this.pushToast(
       'New Infiltration Started',
@@ -1078,6 +1102,10 @@ export class GameSimulation {
 
     const { player } = this.state;
     this.state.stats.elapsedSec += dt;
+
+    if ((player.respawnGraceSec ?? 0) > 0) {
+      player.respawnGraceSec = Math.max(0, (player.respawnGraceSec ?? 0) - dt);
+    }
 
     // 1. Aether Lens (X-Ray) Capacitor Drain, Lockout & Recharge
     if (player.aetherActive) {
@@ -1151,6 +1179,14 @@ export class GameSimulation {
         14 * dt
       );
       player.walkPhase += movedDist * (player.crouching ? 2.2 : 3.2);
+
+      if (
+        this.state.tutorialText !== null &&
+        (player.floor !== PLAYER_START.floor ||
+          dist2D(player.pos, PLAYER_START.pos) > 2.2)
+      ) {
+        this.state.tutorialText = null;
+      }
     } else {
       player.velocity = { x: 0, z: 0 };
       player.moving = false;
@@ -1251,6 +1287,7 @@ export class GameSimulation {
       clockTimeSec: this.state.clockTimeSec,
       stats: this.state.stats,
       totalClues: CLUES.length,
+      lastPortalTraversal: this.lastPortalTraversal,
       nextId: this.nextId,
       onToast: (title, body, tone) => this.pushToast(title, body, tone, 4.4),
       onSoundEffect: (effect) => {

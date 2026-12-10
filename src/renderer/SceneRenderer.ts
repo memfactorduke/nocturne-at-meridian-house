@@ -91,6 +91,7 @@ export class SceneRenderer {
   private readonly beaconSpot: THREE.SpotLight;
   private readonly peekSpot: THREE.SpotLight;
   private readonly caughtLight: THREE.PointLight;
+  private readonly playerRimLight: THREE.PointLight;
   private readonly abyss: THREE.Mesh;
   private readonly vignette: THREE.Mesh;
   private readonly vignetteMat: THREE.MeshBasicMaterial;
@@ -197,7 +198,8 @@ export class SceneRenderer {
     this.beaconSpot = new THREE.SpotLight('#fff0c8', 0, 24, 0.26, 0.5, 1.2);
     this.peekSpot = new THREE.SpotLight('#ffe6b0', 0, 30, 0.7, 0.7, 1.0);
     this.caughtLight = new THREE.PointLight('#ff2a3a', 0, 9, 1.4);
-    this.scene.add(this.beaconSpot, this.beaconSpot.target, this.peekSpot, this.peekSpot.target, this.caughtLight);
+    this.playerRimLight = new THREE.PointLight('#ffe2b8', 2.4, 3.8, 1.5);
+    this.scene.add(this.beaconSpot, this.beaconSpot.target, this.peekSpot, this.peekSpot.target, this.caughtLight, this.playerRimLight);
 
     // --- Abyss beneath the active floor --------------------------------------------
     const abyssMat = this.lib.basic('abyss', { color: '#121822', map: this.textures.get('glow'), transparent: true, opacity: 0.9, depthWrite: false });
@@ -328,15 +330,11 @@ export class SceneRenderer {
       goalTarget.set(peekPos.x, peekFloor * FLOOR_HEIGHT + 0.4, peekPos.z);
       goalDist = BASE_DISTANCE * 0.96;
     } else if (aetherOn) {
-      const stackMid = 2 * FLOOR_HEIGHT;
-      goalTarget.set(
-        THREE.MathUtils.lerp(p.pos.x, WORLD_WIDTH / 2, 0.55),
-        THREE.MathUtils.lerp(pfY + 0.6, stackMid, 0.65),
-        THREE.MathUtils.lerp(p.pos.z, WORLD_DEPTH / 2, 0.55),
-      );
-      goalDist = BASE_DISTANCE * 1.38;
-      goalFov = 42;
-      goalElev = THREE.MathUtils.degToRad(34);
+      goalTarget.set(WORLD_WIDTH / 2, 2.1 * FLOOR_HEIGHT, WORLD_DEPTH / 2);
+      const narrowBoost = this.camera.aspect < 0.9 ? 1 / Math.max(0.62, this.camera.aspect * 1.12) : 1;
+      goalDist = 50 * narrowBoost;
+      goalFov = 36;
+      goalElev = THREE.MathUtils.degToRad(28.5);
     } else if (caught && catcher) {
       goalTarget.set((p.pos.x + catcher.pos.x) / 2, pfY + 0.8, (p.pos.z + catcher.pos.z) / 2);
       goalDist = BASE_DISTANCE * 0.7;
@@ -384,19 +382,21 @@ export class SceneRenderer {
     this.mood.moonColor.lerp(m.moonColor, mk);
     this.mood.hemi = damp(this.mood.hemi, m.hemi * (0.55 + activeFloorDef.ambientLight * 0.9), 0.45, dt);
     this.mood.moon = damp(this.mood.moon, m.moon, 0.45, dt);
+    const aetherDim = THREE.MathUtils.lerp(1, 0.38, this.aetherMix);
     const sky = this.mood.sky.clone().lerp(AETHER_SKY, this.aetherMix * 0.6).lerp(CRIMSON, this.caughtMix * 0.45);
     this.hemi.color.copy(sky);
     this.hemi.groundColor.copy(this.mood.ground);
-    this.hemi.intensity = this.mood.hemi * (1 - this.peekMix * 0.15);
+    this.hemi.intensity = this.mood.hemi * (1 - this.peekMix * 0.15) * aetherDim;
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.16, 0.05, this.aetherMix);
     const fogCol = this.mood.fog.clone().lerp(AETHER_FOG, this.aetherMix).lerp(new THREE.Color('#1a0306'), this.caughtMix * 0.6);
     this.fog.color.copy(fogCol);
-    this.fog.density = THREE.MathUtils.lerp(0.016, 0.004, Math.max(this.aetherMix, title ? 0.7 : 0));
+    this.fog.density = THREE.MathUtils.lerp(0.016, 0.0035, Math.max(this.aetherMix, title ? 0.7 : 0));
     (this.scene.background as THREE.Color).copy(fogCol);
     const focusY = (peeking ? peekFloor : pf) * FLOOR_HEIGHT;
     const focusX = title ? WORLD_WIDTH / 2 : peekPos?.x ?? p.pos.x;
     const focusZ = title ? WORLD_DEPTH / 2 : peekPos?.z ?? p.pos.z;
     this.moon.color.copy(this.mood.moonColor);
-    this.moon.intensity = this.mood.moon * (1 - this.caughtMix * 0.5);
+    this.moon.intensity = this.mood.moon * (1 - this.caughtMix * 0.5) * aetherDim;
     this.moon.target.position.set(focusX, focusY, focusZ);
     this.moon.position.set(focusX - 9, focusY + 16, focusZ - 7);
     this.moon.target.updateMatrixWorld();
@@ -412,11 +412,12 @@ export class SceneRenderer {
     };
     for (const fv of this.floors) {
       if (!fv) continue;
-      const show = aetherOn ? false : peeking ? fv.id === peekFloor : fv.id === pf;
+      // Keep state.player.floor solid (and dimmed via lighting) during Aether X-Ray for grounded spatial clarity
+      const show = peeking ? fv.id === peekFloor : fv.id === pf;
       fv.group.visible = show;
       if (!show) continue;
       animateFloor(fv, { time: t, dt, cameraAzimuth: this.camAz, ...flagSets });
-      const focus = title ? null : peeking && peekPos ? peekPos : p.pos;
+      const focus = title || aetherOn ? null : peeking && peekPos ? peekPos : p.pos;
       updateWallCutaway(fv, focus, camDir, this.camElev, dt);
     }
     const beaconFloor = this.floors.find((f) => f && f.beacon);
@@ -462,12 +463,13 @@ export class SceneRenderer {
     }
     this.enemyLayer.updateMatrixWorld(true);
 
-    // Vision cones are hidden on the title card's first moments only if nothing is there.
-    this.cones.update(state.enemies, visibility, getFloor, t);
+    // Vision cones are matched to exact effective detection range (light + crouch).
+    this.cones.update(state.enemies, visibility, getFloor, p.lightLevel, p.crouching, t);
     this.gauges.update(
       state.enemies,
       (e) => !title && visibility(e) === 'full',
       (e) => (this.enemyRigs.get(e.id)?.headHeight ?? 2) + 0.15,
+      this.camera,
     );
     const nearPeek = (floor: FloorId, pos: Vec2) =>
       peeking && peekPos ? floor === peekFloor && Math.hypot(pos.x - peekPos.x, pos.z - peekPos.z) <= PEEK_RADIUS + 2 : floor === pf || aetherOn;
@@ -478,15 +480,16 @@ export class SceneRenderer {
       t,
     );
     this.coins.update(state.coins, (floor) => (peeking ? floor === peekFloor : floor === pf), t);
-    this.aether.update(state, aetherOn ? 'aether' : peeking ? 'ghost' : 'off', pf, t);
+    const peekMask = peeking && peekPos ? { center: peekPos, radius: PEEK_RADIUS } : null;
+    this.aether.update(state, aetherOn ? 'aether' : peeking ? 'ghost' : 'off', pf, t, peekMask);
 
     // --- Peek aperture --------------------------------------------------------------
     const peekFv = this.floors[peekFloor];
-    this.aperture.update(peeking, peekPos, peekFloor * FLOOR_HEIGHT, peekFloor * FLOOR_HEIGHT + 1.0, PEEK_RADIUS, dt, t, fogCol);
-    void peekFv;
+    const peekMaskY = (peekFv ? peekFv.baseY + peekFv.maxObstacleHeight : peekFloor * FLOOR_HEIGHT + 3.6) + 0.55;
+    this.aperture.update(peeking, peekPos, peekMaskY, PEEK_RADIUS, dt, fogCol, aetherOn);
 
     // --- Dynamic lights ------------------------------------------------------------
-    this.assignLights(state, peeking ? peekFloor : pf, peekPos, catcher, t);
+    this.assignLights(state, peeking ? peekFloor : pf, peekPos, catcher, t, aetherDim);
 
     // --- Vignette -------------------------------------------------------------------
     const vColor = new THREE.Color('#04060c').lerp(new THREE.Color('#0a3a4a'), this.aetherMix * 0.8).lerp(new THREE.Color('#7a0010'), this.caughtMix);
@@ -532,7 +535,7 @@ export class SceneRenderer {
     this.vignette.scale.set(h * this.camera.aspect * 1.02, h * 1.02, 1);
   }
 
-  private assignLights(state: GameState, floorId: FloorId, peekPos: Vec2 | null, catcher: EnemyState | null, t: number): void {
+  private assignLights(state: GameState, floorId: FloorId, peekPos: Vec2 | null, catcher: EnemyState | null, t: number, aetherDim: number): void {
     const fv = this.floors[floorId];
     const baseY = floorId * FLOOR_HEIGHT;
     const focus = peekPos ?? state.player.pos;
@@ -550,9 +553,17 @@ export class SceneRenderer {
       }
       const flicker = 1 + Math.sin(t * s.flickerSpeed + s.phase) * s.flickerAmount * 0.6 + Math.sin(t * s.flickerSpeed * 2.3 + s.phase * 2) * s.flickerAmount * 0.4;
       light.color.copy(s.color);
-      light.intensity = s.intensity * 16 * flicker;
+      light.intensity = s.intensity * 16 * flicker * aetherDim;
       light.distance = s.distance;
       light.position.set(s.local.x, baseY + s.local.y, s.local.z);
+    }
+
+    // Subtle warm rim light near detective so player stands out cleanly against dark shadows
+    if (this.player.root.visible) {
+      this.playerRimLight.position.set(state.player.pos.x + 0.45, state.player.floor * FLOOR_HEIGHT + 2.1, state.player.pos.z + 0.45);
+      this.playerRimLight.intensity = 2.4 * THREE.MathUtils.lerp(1, 0.7, this.aetherMix);
+    } else {
+      this.playerRimLight.intensity = 0;
     }
 
     // Guard lanterns & sentinel arc-lamps (only for rendered rigs)

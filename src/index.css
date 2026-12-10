@@ -709,7 +709,7 @@ kbd,
   background: rgba(242, 234, 216, 0.05);
   border: 1px solid rgba(242, 234, 216, 0.14);
   border-radius: 1px;
-  transition: all 260ms var(--ease-out);
+  transition: border-color 220ms var(--ease-out), box-shadow 220ms var(--ease-out);
 }
 
 .stack-row.visited .stack-slab {
@@ -1540,13 +1540,14 @@ kbd,
 
 .touch-actions {
   display: grid;
-  grid-template-columns: repeat(2, 56px);
-  grid-template-rows: repeat(2, 56px);
-  gap: 8px;
+  grid-template-columns: repeat(3, 52px);
+  grid-template-rows: repeat(2, 52px);
+  gap: 6px;
   pointer-events: auto;
 }
 
 .touch-btn {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1554,20 +1555,33 @@ kbd,
   gap: 2px;
   border-radius: 50%;
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 8px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.07em;
   color: var(--parchment);
-  background: rgba(9, 13, 22, 0.72);
+  background: rgba(9, 13, 22, 0.76);
   border: 1px solid var(--brass-line-strong);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  transition: transform 100ms var(--ease-out), background 140ms ease;
+  transition: transform 100ms var(--ease-out), background 140ms ease, border-color 140ms ease;
 }
 
 .touch-btn:active {
   transform: scale(0.92);
   background: rgba(212, 168, 83, 0.22);
+}
+
+.touch-btn.empty {
+  opacity: 0.45;
+}
+
+.touch-btn.touch-act {
+  grid-column: span 2;
+  border-radius: 999px;
+  flex-direction: row;
+  gap: 6px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
 }
 
 .touch-btn.primary {
@@ -1582,9 +1596,53 @@ kbd,
   border-color: rgba(242, 234, 216, 0.16);
 }
 
+.touch-btn.touch-aether {
+  border-color: rgba(72, 214, 232, 0.35);
+}
+
 .touch-btn.aether-on {
   color: var(--aether);
-  border-color: rgba(72, 214, 232, 0.7);
+  border-color: rgba(72, 214, 232, 0.8);
+  background: rgba(8, 34, 44, 0.85);
+  box-shadow: 0 0 14px rgba(72, 214, 232, 0.35);
+}
+
+.touch-btn.overloaded {
+  color: #ff9c9e;
+  border-color: rgba(229, 72, 77, 0.55);
+}
+
+.touch-btn.touch-crouch.crouch-on {
+  color: var(--emerald);
+  border-color: rgba(95, 211, 154, 0.75);
+  background: rgba(12, 42, 30, 0.82);
+}
+
+.touch-ring {
+  position: absolute;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.touch-ring-track {
+  fill: none;
+  stroke: rgba(72, 214, 232, 0.14);
+  stroke-width: 2.5;
+}
+
+.touch-ring-fill {
+  fill: none;
+  stroke: var(--aether);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 120ms linear, stroke 180ms ease;
+}
+
+.touch-btn.overloaded .touch-ring-fill {
+  stroke: var(--crimson);
 }
 
 /* Overlays: Aether + Peek */
@@ -2360,14 +2418,13 @@ kbd,
 /* Puzzle modals */
 
 .puzzle-modal {
-  width: min(820px, 100%);
+  width: min(620px, 100%);
 }
 
 .puzzle-layout {
-  display: grid;
-  grid-template-columns: 1fr 270px;
-  gap: 22px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .puzzle-stage {
@@ -2559,19 +2616,40 @@ kbd,
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px;
+  padding: 10px 12px;
   border: 1px solid var(--brass-line);
   border-radius: 2px;
   background: rgba(212, 168, 83, 0.04);
 }
 
 .ref-drawer-toggle {
-  display: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 12px;
+}
+
+.ref-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .ref-drawer-content {
   display: flex;
   flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.ref-drawer.collapsed .ref-drawer-content {
+  display: none;
+}
+
+.ref-clue-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 10px;
 }
 
@@ -3119,37 +3197,52 @@ kbd,
 
 .hud.narrow .hud-top-center .toast-stack .toast:nth-child(n + 3) { display: none; }
 
-/* Touch controls visible on touch devices or narrow widths */
+/* Touch controls visible on touch devices or narrow widths (zero duplication with desktop ability bar) */
 @media (pointer: coarse), (max-width: 760px) {
   .touch-row { display: flex; }
+  .ability-bar { display: none; }
 }
 
 @media (max-width: 760px) {
   :root { --hud-gap: 8px; }
 
   .hud-top-left {
-    width: calc(100vw - 16px - 158px - var(--safe-left) - var(--safe-right));
-    max-width: 260px;
-    gap: 6px;
+    width: calc(100vw - 16px - 150px - var(--safe-left) - var(--safe-right));
+    max-width: 240px;
+    gap: 4px;
   }
 
   .floor-card {
     grid-template-columns: 1fr;
-    gap: 6px;
-    padding: 8px 9px;
+    gap: 5px;
+    padding: 6px 8px;
   }
 
-  .floor-name { font-size: 12px; }
+  .floor-banner {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .floor-banner-code .eyebrow { display: none; }
+  .floor-name {
+    font-size: 11px;
+    line-height: 1.15;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
   .floor-sub { display: none; }
-  .env-tag { font-size: 8px; padding: 1px 6px; }
-  .floor-code-badge { font-size: 11px; padding: 1px 5px; }
+  .env-tag { display: none; }
+  .floor-code-badge { font-size: 10px; padding: 1px 5px; flex-shrink: 0; }
 
   .floor-stack {
     flex-direction: row-reverse;
     justify-content: flex-end;
     gap: 3px;
     padding-left: 0;
-    padding-top: 6px;
+    padding-top: 4px;
     border-left: none;
     border-top: 1px solid var(--brass-line);
   }
@@ -3162,18 +3255,18 @@ kbd,
     flex: 1;
   }
 
-  .stack-slab { height: 16px; font-size: 8.5px; }
+  .stack-slab { height: 14px; font-size: 8px; }
   .stack-label { display: none; }
-  .stack-label.peek-arrow { display: inline-flex; position: absolute; left: 50%; top: -12px; transform: translateX(-50%); font-size: 7px; }
+  .stack-label.peek-arrow { display: inline-flex; position: absolute; left: 50%; top: -11px; transform: translateX(-50%); font-size: 7px; }
 
-  .telemetry { padding: 5px 6px; gap: 4px; }
-  .tele-chip { height: 20px; padding: 0 6px; font-size: 8.5px; gap: 4px; }
+  .telemetry { padding: 4px 6px; gap: 4px; }
+  .tele-chip { height: 19px; padding: 0 6px; font-size: 8.5px; gap: 4px; }
   .tele-chip .light-meter { display: none; }
 
   .hud-top-right {
     flex-wrap: wrap;
     justify-content: flex-end;
-    width: 150px;
+    width: 142px;
     padding: 4px;
     gap: 2px;
   }
@@ -3187,44 +3280,33 @@ kbd,
     margin: 0 0 2px;
   }
 
-  .compass-dial { width: 34px; height: 34px; }
-  .icon-btn { height: 34px; min-width: 34px; padding: 0 8px; }
-
+  .compass-dial { width: 32px; height: 32px; --compass-r: 10.5px; }
+  .compass-ring span { font-size: 7.5px; }
+  .icon-btn { height: 32px; min-width: 32px; padding: 0 7px; }
 
   .aether-badge { font-size: 9px; padding: 5px 9px; letter-spacing: 0.1em; }
   .alert-banner { font-size: 9.5px; padding: 6px 10px; letter-spacing: 0.08em; }
   .tutorial-line { display: none; }
 
-
-  .toast { padding: 8px 10px 8px 8px; grid-template-columns: 26px 1fr; gap: 8px; }
-  .toast-icon { width: 26px; height: 26px; }
-  .toast-title { font-size: 11.5px; }
-  .toast-body { font-size: 10.5px; }
+  .toast { padding: 7px 9px 7px 8px; grid-template-columns: 24px 1fr; gap: 8px; }
+  .toast-icon { width: 24px; height: 24px; }
+  .toast-title { font-size: 11px; }
+  .toast-body { font-size: 10px; }
 
   .hud-bottom {
     width: calc(100vw - 16px - var(--safe-left) - var(--safe-right));
     gap: 8px;
   }
 
-  .context-card, .peek-card { padding: 10px 11px; }
-  .context-title, .peek-floor-name { font-size: 13px; }
-  .ctx-btn { min-height: 34px; font-size: 10.5px; }
+  .dpad { width: 112px; height: 112px; }
+  .dpad-knob { width: 42px; height: 42px; margin: -21px 0 0 -21px; }
 
-  .ability-bar {
-    width: 100%;
-    padding: 4px;
-    gap: 4px;
-  }
+  .context-card, .peek-card { padding: 9px 10px; }
+  .context-title, .peek-floor-name { font-size: 12.5px; }
+  .ctx-btn { min-height: 32px; font-size: 10.5px; }
 
-  .ability { padding: 5px 7px; gap: 6px; }
-  .ability.aether { min-width: 0; }
-  .ability-icon { width: 24px; height: 24px; }
-  .ability-icon svg { width: 13px; height: 13px; }
-  .ability-name { font-size: 9px; letter-spacing: 0.08em; }
-  .ability-name kbd { display: none; }
-  .ability-status { font-size: 8px; letter-spacing: 0.04em; }
-  .ability.coin .ability-meta .ability-status,
-  .ability.crouch .ability-meta .ability-status { display: none; }
+  /* Zero duplication on mobile: TouchActions owns X-Ray, Peek, Crouch, Coin, Act */
+  .ability-bar { display: none; }
 
   .bracket { width: 38px; height: 38px; }
 
@@ -3244,9 +3326,8 @@ kbd,
   .btn-brass kbd, .ctx-btn kbd { display: none; }
   .title-cta .btn-brass { padding: 14px 26px; font-size: 14px; }
   .clue-grid { grid-template-columns: 1fr; }
-  .puzzle-layout { grid-template-columns: 1fr; gap: 14px; }
-  .ref-drawer-toggle { display: flex; }
-  .ref-drawer.collapsed .ref-drawer-content { display: none; }
+  .puzzle-layout { gap: 14px; }
+  .ref-clue-list { grid-template-columns: 1fr; }
   .drums { gap: 10px; }
   .drum-arrow, .drum-window { width: 58px; }
   .report-grid { grid-template-columns: 1fr; }

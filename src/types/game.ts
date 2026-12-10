@@ -389,6 +389,7 @@ export interface PlayerState {
   flags: Record<string, boolean>;
   usedInteractables: string[];
   walkPhase: number;
+  respawnGraceSec?: number;
 }
 
 export interface GameState {

@@ -52,7 +52,7 @@ const CATEGORY_LABEL: Record<ClueDef['category'], string> = {
 
 /** Milestones are only named once achieved, so the notebook never becomes a GPS checklist. */
 const CASE_MILESTONES: { flag: string; label: string }[] = [
-  { flag: 'lift_powered', label: 'Freight lift powered' },
+  { flag: 'lift_powered', label: 'Steam hydraulics restored' },
   { flag: 'radio_sabotaged', label: 'Radio net severed' },
   { flag: 'safe_opened', label: 'Curator’s vault cracked' },
   { flag: 'belfry_hatch_open', label: 'The bell has struck' },
