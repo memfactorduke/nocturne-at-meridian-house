@@ -823,13 +823,13 @@ export class AetherOverlay {
       plane.renderOrder = 50;
       g.add(plane);
       const labelTex = this.bag.track(
-        makeLabelTexture(`${floorCodes[floor.id] ?? floor.id} · ${floor.name.toUpperCase()}`, { color: '#c8f8ff', glow: '#48d6e8', width: 1024, height: 96, font: '600 46px Cinzel, Georgia, serif' }),
+        makeLabelTexture(`${floorCodes[floor.id] ?? floor.id}`, { color: '#d8fbff', glow: '#48d6e8', width: 256, height: 96, font: '700 54px Cinzel, Georgia, serif' }),
       );
       const labelMat = this.bag.track(new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false, depthWrite: false }));
       const label = new THREE.Sprite(labelMat);
-      label.center.set(0, 0.5);
-      label.scale.set(9.6, 0.9, 1);
-      label.position.set(-0.4, 0.6, -0.8);
+      label.center.set(0.5, 0.5);
+      label.scale.set(2.4, 0.9, 1);
+      label.position.set(-1.3, 0.8, worldD - 1.2);
       label.renderOrder = 58;
       g.add(label);
       this.group.add(g);
@@ -883,8 +883,8 @@ export class AetherOverlay {
         const lt = this.bag.track(makeLabelTexture(it.conduitTo.label, { color: it.conduitTo.color || '#bff4ff', glow: it.conduitTo.color || '#48d6e8', width: 768, height: 80, font: '600 34px Inter, system-ui, sans-serif' }));
         const lm = this.bag.track(new THREE.SpriteMaterial({ map: lt, transparent: true, depthTest: false, depthWrite: false }));
         const label = new THREE.Sprite(lm);
-        label.position.set(b.x, b.y + 0.9, b.z);
-        label.scale.set(4.8, 0.5, 1);
+        label.position.set(b.x, b.y + 0.85, b.z);
+        label.scale.set(3.8, 0.4, 1);
         label.renderOrder = 59;
         this.group.add(mesh, ...nodes, label);
         this.conduits.push({ def: it, floor: floor.id, mesh, mat, nodes, label });
@@ -932,9 +932,10 @@ export class AetherOverlay {
       const show = aether || id === ghostFloor;
       f.group.visible = show;
       const own = id === state.player.floor;
-      f.lineMat.opacity = aether ? (own ? 0.55 : 0.8) * shimmer : 0.32;
-      f.planeMat.opacity = aether ? (own ? 0.08 : 0.2) : 0.06;
-      f.labelMat.opacity = aether ? 0.95 : 0.0;
+      f.lineMat.opacity = aether ? (own ? 0.92 : 0.52) * shimmer : 0.32;
+      f.planeMat.color.set(own && aether ? '#7ce8ff' : '#32b8d4');
+      f.planeMat.opacity = aether ? (own ? 0.24 : 0.11) : 0.06;
+      f.labelMat.opacity = aether ? (own ? 1.0 : 0.72) : 0.0;
     });
     const flags = state.player.flags;
     for (const c of this.conduits) {

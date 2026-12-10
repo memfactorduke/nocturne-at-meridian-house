@@ -330,13 +330,13 @@ export class SceneRenderer {
     } else if (aetherOn) {
       const stackMid = 2 * FLOOR_HEIGHT;
       goalTarget.set(
-        THREE.MathUtils.lerp(p.pos.x, WORLD_WIDTH / 2, 0.45),
-        THREE.MathUtils.lerp(pfY + 0.6, stackMid, 0.55),
-        THREE.MathUtils.lerp(p.pos.z, WORLD_DEPTH / 2, 0.45),
+        THREE.MathUtils.lerp(p.pos.x, WORLD_WIDTH / 2, 0.55),
+        THREE.MathUtils.lerp(pfY + 0.6, stackMid, 0.65),
+        THREE.MathUtils.lerp(p.pos.z, WORLD_DEPTH / 2, 0.55),
       );
-      goalDist = BASE_DISTANCE * 1.32;
-      goalFov = 38;
-      goalElev = THREE.MathUtils.degToRad(38);
+      goalDist = BASE_DISTANCE * 1.38;
+      goalFov = 42;
+      goalElev = THREE.MathUtils.degToRad(34);
     } else if (caught && catcher) {
       goalTarget.set((p.pos.x + catcher.pos.x) / 2, pfY + 0.8, (p.pos.z + catcher.pos.z) / 2);
       goalDist = BASE_DISTANCE * 0.7;
@@ -412,7 +412,7 @@ export class SceneRenderer {
     };
     for (const fv of this.floors) {
       if (!fv) continue;
-      const show = peeking ? fv.id === peekFloor : fv.id === pf;
+      const show = aetherOn ? false : peeking ? fv.id === peekFloor : fv.id === pf;
       fv.group.visible = show;
       if (!show) continue;
       animateFloor(fv, { time: t, dt, cameraAzimuth: this.camAz, ...flagSets });
@@ -431,12 +431,12 @@ export class SceneRenderer {
 
     // --- Enemies -------------------------------------------------------------------
     const visibility = (e: EnemyState): EnemyVisibility => {
+      if (aetherOn) return 'xray';
       if (peeking && peekPos) {
         if (e.floor !== peekFloor) return 'hidden';
         return Math.hypot(e.pos.x - peekPos.x, e.pos.z - peekPos.z) <= PEEK_RADIUS + 0.6 ? 'full' : 'hidden';
       }
-      if (e.floor === pf) return 'full';
-      return aetherOn ? 'xray' : 'hidden';
+      return e.floor === pf ? 'full' : 'hidden';
     };
     const liveIds = new Set<string>();
     for (const e of state.enemies) {

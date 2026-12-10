@@ -1155,55 +1155,50 @@ function buildObstacle(ob: ObstacleDef, floor: FloorDef, fv: FloorVisual, batch:
       break;
     }
     case 'boat_dock': {
-      // Wooden pier
+      // Wooden pier on the landward side + moored wooden skiff floating cleanly in the water channel
       const plankMat = lib.surface('creaky_boards', '#c8b090', { roughness: 0.85 }, 1.5);
-      batch.box(plankMat, w, 0.14, d, cx, 0.08, cz, 0, 2.6);
+      const pierW = alongX ? w : Math.min(w * 0.48, 0.72);
+      const pierD = alongX ? Math.min(d * 0.48, 0.72) : d;
+      const landDir = alongX ? (cz < MAP_CENTER.z ? 1 : -1) : (cx < MAP_CENTER.x ? 1 : -1);
+      const pierX = alongX ? cx : cx + landDir * (w / 2 - pierW / 2 + 0.14);
+      const pierZ = alongX ? cz + landDir * (d / 2 - pierD / 2 + 0.14) : cz;
+      batch.box(plankMat, pierW, 0.14, pierD, pierX, 0.08, pierZ, 0, 2.6);
       const post = lib.geo('cyl10', () => new THREE.CylinderGeometry(1, 1, 1, 10));
-      const step = 1.2;
-      for (let t = -long / 2 + 0.15; t <= long / 2 - 0.1; t += step) {
-        for (const side of [-1, 1]) {
-          const px = alongX ? cx + t : cx + side * (short / 2 - 0.08);
-          const pz = alongX ? cz + side * (short / 2 - 0.08) : cz + t;
-          batch.add(post, cm.wood, mtx(px, 0.2, pz, 0, 0.09, 0.9, 0.09));
-        }
+      const step = 1.1;
+      for (let t = -long / 2 + 0.2; t <= long / 2 - 0.15; t += step) {
+        const px = alongX ? pierX + t : pierX - landDir * (pierW / 2 - 0.08);
+        const pz = alongX ? pierZ - landDir * (pierD / 2 - 0.08) : pierZ + t;
+        batch.add(post, cm.wood, mtx(px, 0.22, pz, 0, 0.08, 0.85, 0.08));
       }
-      // Moored skiff on the water side
-      const water = floor.zones.filter((z) => z.kind === 'water');
-      const sides: Array<[number, number]> = alongX ? [[0, -1], [0, 1]] : [[-1, 0], [1, 0]];
-      let best: [number, number] = sides[0];
-      for (const s of sides) {
-        const sx = cx + s[0] * (short / 2 + 0.8);
-        const sz = cz + s[1] * (short / 2 + 0.8);
-        if (water.some((z) => sx >= z.x && sx <= z.x + z.w && sz >= z.z && sz <= z.z + z.d)) best = s;
-      }
+      // Moored skiff floating beside the pier inside the water zone
       const boat = new THREE.Group();
-      const bx = cx + best[0] * (short / 2 + 0.75);
-      const bz = cz + best[1] * (short / 2 + 0.75);
-      boat.position.set(bx, 0.02, bz);
+      const bx = alongX ? cx : Math.max(1.18, cx - landDir * 0.26);
+      const bz = alongX ? Math.max(1.18, cz - landDir * 0.26) : cz;
+      boat.position.set(bx, 0.03, bz);
       boat.rotation.y = alongX ? 0 : Math.PI / 2;
-      const hullLen = Math.min(3.0, long * 0.8);
-      const hull = new THREE.Mesh(lib.geo(`hull:${hullLen.toFixed(2)}`, () => boatHullGeometry(hullLen, 1.0, 0.32)), cm.wood);
+      const hullLen = Math.min(2.75, long * 0.84);
+      const hull = new THREE.Mesh(lib.geo(`hull:${hullLen.toFixed(2)}`, () => boatHullGeometry(hullLen, 0.92, 0.34)), cm.wood);
       hull.castShadow = true;
       boat.add(hull);
-      const inner = new THREE.Mesh(lib.geo(`hullIn:${hullLen.toFixed(2)}`, () => boatHullGeometry(hullLen * 0.86, 0.8, 0.02)), lib.std('hullInner', { color: '#2a160c', roughness: 0.9 }));
-      inner.position.y = 0.33;
+      const inner = new THREE.Mesh(lib.geo(`hullIn:${hullLen.toFixed(2)}`, () => boatHullGeometry(hullLen * 0.84, 0.72, 0.02)), lib.std('hullInner', { color: '#2a160c', roughness: 0.9 }));
+      inner.position.y = 0.35;
       boat.add(inner);
-      for (const t of [-0.25, 0.15]) {
+      for (const t of [-0.24, 0.14]) {
         const bench = new THREE.Mesh(lib.geo('box1', () => new THREE.BoxGeometry(1, 1, 1)), cm.woodLight);
-        bench.scale.set(0.16, 0.05, 0.78);
-        bench.position.set(t * hullLen, 0.4, 0);
+        bench.scale.set(0.16, 0.05, 0.72);
+        bench.position.set(t * hullLen, 0.42, 0);
         boat.add(bench);
       }
       const oar = new THREE.Mesh(lib.geo('box1', () => new THREE.BoxGeometry(1, 1, 1)), cm.woodLight);
-      oar.scale.set(1.6, 0.03, 0.06);
-      oar.position.set(0, 0.45, 0.2);
+      oar.scale.set(1.5, 0.03, 0.06);
+      oar.position.set(0, 0.47, 0.18);
       oar.rotation.y = 0.2;
       boat.add(oar);
-      const lantern = new THREE.Mesh(lib.geo('lanternGlass', () => new THREE.CylinderGeometry(0.07, 0.07, 0.16, 8)), cm.lampGlow);
-      lantern.position.set(hullLen * 0.38, 0.62, 0);
+      const lantern = new THREE.Mesh(lib.geo('lanternGlass', () => new THREE.CylinderGeometry(0.08, 0.08, 0.18, 8)), cm.lampGlow);
+      lantern.position.set(hullLen * 0.38, 0.64, 0);
       boat.add(lantern);
       fv.group.add(boat);
-      fv.bobbers.push({ obj: boat, baseY: 0.02, amp: 0.05, speed: 1.1, phase: 0.7, roll: 0.05 });
+      fv.bobbers.push({ obj: boat, baseY: 0.03, amp: 0.05, speed: 1.1, phase: 0.7, roll: 0.05 });
       break;
     }
     default: {
@@ -1421,13 +1416,15 @@ function buildPortal(p: PortalDef, pos: Vec2, target: FloorId, floor: FloorDef, 
     }
     case 'stairs': {
       const steps = 6;
+      const stepMat = floor.id === 1 ? lib.std('stairIvory', { color: '#cfc4ad', roughness: 0.35 }) : cm.ironDark;
       for (let k = 0; k < steps; k++) {
         const along = (k - steps / 2) * 0.3;
         const sx = x + Math.sin(yaw) * -along;
         const sz = z + Math.cos(yaw) * -along;
         const sh = up ? 0.22 * (k + 1) : 0.03;
-        const mat = up ? cm.marble : lib.std(`stairDown:${k}`, { color: new THREE.Color('#2a2622').multiplyScalar(1 - k * 0.13), roughness: 0.9 });
+        const mat = up ? stepMat : lib.std(`stairDown:${k}`, { color: new THREE.Color('#2a2622').multiplyScalar(1 - k * 0.13), roughness: 0.9 });
         batch.add(box, mat, mtx(sx, sh / 2, sz, yaw, 1.4, sh, 0.3));
+        if (up) batch.add(box, cm.gold, mtx(sx, sh + 0.01, sz, yaw, 1.42, 0.025, 0.05));
       }
       if (up) {
         for (const s of [-1, 1]) {
@@ -1869,6 +1866,16 @@ export function animateFloor(fv: FloorVisual, ctx: FloorAnimContext): void {
     tel.pivot.rotation.y += (goal - tel.pivot.rotation.y) * (1 - Math.exp(-ctx.dt * 1.5));
     tel.lens.emissiveIntensity = solvedTelescope ? 2.6 : 1.0 + Math.sin(t * 2) * 0.25;
     tel.lens.emissive.set(solvedTelescope ? '#ffd27a' : '#48d6e8');
+  }
+  const radioCut = !!ctx.flags.radio_sabotaged;
+  for (const tm of fv.telegraphMats) {
+    const k = 1 - Math.exp(-ctx.dt * 4);
+    const coilGoal = radioCut ? 0.06 : 1.35 + Math.sin(t * 4.5) * 0.25;
+    const tubeGoal = radioCut ? 0.08 : 1.5 + Math.sin(t * 3.1) * 0.2;
+    tm.coil.emissiveIntensity += (coilGoal - tm.coil.emissiveIntensity) * k;
+    tm.tube.emissiveIntensity += (tubeGoal - tm.tube.emissiveIntensity) * k;
+    tm.coil.color.set(radioCut ? '#26343c' : '#48d6e8');
+    tm.tube.color.set(radioCut ? '#3a3028' : '#ffb070');
   }
   for (const b of fv.bobbers) {
     b.obj.position.y = b.baseY + Math.sin(t * b.speed + b.phase) * b.amp;

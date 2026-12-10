@@ -392,7 +392,7 @@ kbd,
   height: 60px;
   color: var(--brass);
   opacity: 0.9;
-  animation: rise-in 1100ms 100ms var(--ease-out) both;
+  animation: rise-in 420ms 30ms var(--ease-out) both;
 }
 
 .title-eyebrow {
@@ -400,7 +400,7 @@ kbd,
   font-size: 11px;
   letter-spacing: 0.42em;
   color: var(--brass);
-  animation: rise-in 1100ms 180ms var(--ease-out) both;
+  animation: rise-in 420ms 60ms var(--ease-out) both;
 }
 
 .title-heading {
@@ -411,7 +411,7 @@ kbd,
   letter-spacing: 0.08em;
   color: var(--parchment);
   text-shadow: 0 2px 30px rgba(0, 0, 0, 0.7), 0 0 60px rgba(212, 168, 83, 0.18);
-  animation: rise-in 1200ms 260ms var(--ease-out) both;
+  animation: rise-in 440ms 90ms var(--ease-out) both;
 }
 
 .title-heading .t-small {
@@ -439,7 +439,7 @@ kbd,
   font-size: clamp(14px, 1.6vw, 18px);
   letter-spacing: 0.08em;
   color: var(--parchment-dim);
-  animation: rise-in 1200ms 340ms var(--ease-out) both;
+  animation: rise-in 440ms 120ms var(--ease-out) both;
 }
 
 .telegram {
@@ -458,7 +458,7 @@ kbd,
     inset 0 0 40px rgba(120, 86, 30, 0.22);
   transform: rotate(-1.2deg);
   clip-path: polygon(0 3%, 6% 0, 18% 2%, 31% 0, 47% 1.5%, 62% 0, 79% 2%, 91% 0, 100% 2.5%, 99% 30%, 100% 62%, 98.5% 100%, 84% 98%, 66% 100%, 49% 98.5%, 30% 100%, 14% 98%, 0 100%, 1% 64%, 0 33%);
-  animation: telegram-in 1300ms 460ms var(--ease-out) both;
+  animation: telegram-in 480ms 150ms var(--ease-out) both;
 }
 
 .telegram-head {
@@ -520,7 +520,7 @@ kbd,
   align-items: center;
   gap: 10px;
   margin-top: 10px;
-  animation: rise-in 1200ms 640ms var(--ease-out) both;
+  animation: rise-in 460ms 200ms var(--ease-out) both;
 }
 
 .title-cta .btn-brass {
@@ -690,10 +690,10 @@ kbd,
 .stack-row {
   position: relative;
   display: grid;
-  grid-template-columns: 34px 46px;
+  grid-template-columns: 40px 48px;
   align-items: center;
-  gap: 4px;
-  height: 17px;
+  gap: 5px;
+  height: 18px;
 }
 
 .stack-slab {
@@ -713,8 +713,9 @@ kbd,
 }
 
 .stack-row.visited .stack-slab {
-  color: var(--parchment-dim);
-  border-color: rgba(212, 168, 83, 0.32);
+  color: var(--parchment);
+  background: rgba(212, 168, 83, 0.14);
+  border-color: rgba(212, 168, 83, 0.45);
 }
 
 .stack-row.unknown .stack-slab {
